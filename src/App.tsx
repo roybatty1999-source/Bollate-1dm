@@ -6,6 +6,14 @@ interface OpzioneEntita {
   name: string;
 }
 
+interface PalestraDettaglio {
+  id: string;
+  name: string;
+  indirizzo: string;
+  comune: string;
+  provincia: string;
+}
+
 interface PartitaRecord {
   id: string;
   numero: string;
@@ -49,6 +57,7 @@ interface BozzaValidazione {
     palestra_id: string;
     palestra: string;
   };
+  palestraSelezionata: PalestraDettaglio | null;
   partiteDelGiorno: PartitaRecord[];
   segnalazioni: SegnalazioneGara[];
 }
@@ -76,6 +85,20 @@ function calcolaGiornoSettimana(dataIso: string): string {
   const dataLocale = new Date(anno, mese - 1, giorno);
   if (Number.isNaN(dataLocale.getTime())) return '';
   return GIORNI_SETTIMANA[dataLocale.getDay()] ?? '';
+}
+
+function formattaIndirizzoPalestra(palestra?: PalestraDettaglio | null): string {
+  if (!palestra) return '';
+  const partiLocalita: string[] = [];
+  if (palestra.comune.trim() !== '') {
+    partiLocalita.push(palestra.comune.trim());
+  }
+  if (palestra.provincia.trim() !== '') {
+    partiLocalita.push(`(${palestra.provincia.trim().toUpperCase()})`);
+  }
+  const localita = partiLocalita.join(' ');
+  const pezzi = [palestra.indirizzo.trim(), localita].filter((p) => p !== '');
+  return pezzi.join(' — ');
 }
 
 function estraiValoreSingoloCampo(riga: Record<string, unknown>): string {
@@ -194,7 +217,7 @@ export default function App() {
   const [listaAvversari, setListaAvversari] = useState<string[]>([]);
   const [colonnaAvversarioDb, setColonnaAvversarioDb] = useState<string>('nome');
   const [listaSquadre, setListaSquadre] = useState<OpzioneEntita[]>([]);
-  const [listaPalestre, setListaPalestre] = useState<OpzioneEntita[]>([]);
+  const [listaPalestre, setListaPalestre] = useState<PalestraDettaglio[]>([]);
   const [partite, setPartite] = useState<PartitaRecord[]>([]);
   const [caricamento, setCaricamento] = useState<boolean>(true);
   const [salvataggioInCorso, setSalvataggioInCorso] = useState<boolean>(false);
@@ -210,7 +233,7 @@ export default function App() {
   // Popup di verifica pre-salvataggio
   const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
 
-  // Inserimento rapido nuova squadra, nuovo evento, nuovo avversario, nuova palestra
+  // Inserimento rapido nuova squadra, nuovo evento, nuovo avversario
   const [nuovaSquadraNome, setNuovaSquadraNome] = useState<string>('');
   const [aggiuntaSquadraInCorso, setAggiuntaSquadraInCorso] = useState<boolean>(false);
   const [nuovoEventoValore, setNuovoEventoValore] = useState<string>('');
@@ -218,7 +241,12 @@ export default function App() {
   const [nuovoAvversarioValore, setNuovoAvversarioValore] = useState<string>('');
   const [aggiuntaAvversarioInCorso, setAggiuntaAvversarioInCorso] =
     useState<boolean>(false);
+
+  // Inserimento rapido nuova palestra con 4 campi (nome, indirizzo, comune, provincia)
   const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
+  const [nuovaPalestraIndirizzo, setNuovaPalestraIndirizzo] = useState<string>('');
+  const [nuovaPalestraComune, setNuovaPalestraComune] = useState<string>('');
+  const [nuovaPalestraProvincia, setNuovaPalestraProvincia] = useState<string>('');
   const [aggiuntaPalestraInCorso, setAggiuntaPalestraInCorso] = useState<boolean>(false);
 
   // Stato del form Nuova Partita / Modifica Partita
@@ -310,7 +338,7 @@ export default function App() {
   async function caricaPalestre() {
     const { data, error } = await supabase
       .from('palestre')
-      .select('id, name')
+      .select('id, name, indirizzo, comune, provincia')
       .order('name', { ascending: true });
 
     if (error) {
@@ -318,7 +346,15 @@ export default function App() {
       return;
     }
 
-    setListaPalestre(data ?? []);
+    const righePalestre: PalestraDettaglio[] = (data ?? []).map((riga) => ({
+      id: String(riga.id),
+      name: String(riga.name ?? ''),
+      indirizzo: riga.indirizzo ? String(riga.indirizzo) : '',
+      comune: riga.comune ? String(riga.comune) : '',
+      provincia: riga.provincia ? String(riga.provincia) : '',
+    }));
+
+    setListaPalestre(righePalestre);
   }
 
   async function caricaPartite() {
@@ -370,6 +406,42 @@ export default function App() {
     void caricaPalestre();
     void caricaPartite();
   }, []);
+
+  const palestraCorrente = useMemo(() => {
+    if (!palestraIdSelezionata) return null;
+    return listaPalestre.find((item) => item.id === palestraIdSelezionata) ?? null;
+  }, [listaPalestre, palestraIdSelezionata]);
+
+  const mappaPalestrePerId = useMemo(() => {
+    const mappa = new Map<string, PalestraDettaglio>();
+    listaPalestre.forEach((item) => {
+      mappa.set(item.id, item);
+    });
+    return mappa;
+  }, [listaPalestre]);
+
+  const mappaPalestrePerNome = useMemo(() => {
+    const mappa = new Map<string, PalestraDettaglio>();
+    listaPalestre.forEach((item) => {
+      if (item.name.trim() !== '') {
+        mappa.set(normalizzaTesto(item.name), item);
+      }
+    });
+    return mappa;
+  }, [listaPalestre]);
+
+  function trovaDettaglioPalestra(
+    palestraId?: string | null,
+    nomePalestra?: string
+  ): PalestraDettaglio | null {
+    if (palestraId && mappaPalestrePerId.has(palestraId)) {
+      return mappaPalestrePerId.get(palestraId) ?? null;
+    }
+    if (nomePalestra && nomePalestra.trim() !== '') {
+      return mappaPalestrePerNome.get(normalizzaTesto(nomePalestra)) ?? null;
+    }
+    return null;
+  }
 
   function gestisciCambioDataPartita(nuovaData: string) {
     setDataPartita(nuovaData);
@@ -514,6 +586,10 @@ export default function App() {
     setAvvisoSuccesso('');
 
     const nomePulito = nuovaPalestraNome.trim();
+    const indirizzoPulito = nuovaPalestraIndirizzo.trim();
+    const comunePulito = nuovaPalestraComune.trim();
+    const provinciaPulita = nuovaPalestraProvincia.trim().toUpperCase();
+
     if (!nomePulito) {
       setErroreMessaggio('Inserisci il nome della palestra.');
       return;
@@ -530,8 +606,15 @@ export default function App() {
     setAggiuntaPalestraInCorso(true);
     const { data, error } = await supabase
       .from('palestre')
-      .insert([{ name: nomePulito }])
-      .select('id, name')
+      .insert([
+        {
+          name: nomePulito,
+          indirizzo: indirizzoPulito !== '' ? indirizzoPulito : null,
+          comune: comunePulito !== '' ? comunePulito : null,
+          provincia: provinciaPulita !== '' ? provinciaPulita : null,
+        },
+      ])
+      .select('id, name, indirizzo, comune, provincia')
       .single();
     setAggiuntaPalestraInCorso(false);
 
@@ -541,7 +624,10 @@ export default function App() {
     }
 
     setNuovaPalestraNome('');
-    setAvvisoSuccesso('Palestra aggiunta correttamente.');
+    setNuovaPalestraIndirizzo('');
+    setNuovaPalestraComune('');
+    setNuovaPalestraProvincia('');
+    setAvvisoSuccesso('Palestra aggiunta correttamente con indirizzo, comune e provincia.');
     await caricaPalestre();
     if (data?.id) {
       setPalestraIdSelezionata(String(data.id));
@@ -575,12 +661,7 @@ export default function App() {
       (item) => normalizzaTesto(item.name) === normalizzaTesto(partita.squadra)
     );
 
-    const matchPalestraPerId = partita.palestraId
-      ? listaPalestre.find((item) => item.id === partita.palestraId)
-      : undefined;
-    const matchPalestraPerNome = listaPalestre.find(
-      (item) => normalizzaTesto(item.name) === normalizzaTesto(partita.palestra)
-    );
+    const matchPalestra = trovaDettaglioPalestra(partita.palestraId, partita.palestra);
 
     setNumeroPartita(partita.numero);
     setEventoSelezionato(partita.evento);
@@ -590,7 +671,7 @@ export default function App() {
     setGiornoPartita(partita.giorno || calcolaGiornoSettimana(partita.data));
     setOrarioPartita(formattaOrario(partita.orario));
     setCasaTrasferta(partita.casa ? 'Casa' : 'Trasferta');
-    setPalestraIdSelezionata(matchPalestraPerId?.id ?? matchPalestraPerNome?.id ?? '');
+    setPalestraIdSelezionata(matchPalestra?.id ?? '');
   }
 
   function preparaPopupValidazione(eventoForm: React.FormEvent<HTMLFormElement>) {
@@ -666,6 +747,7 @@ export default function App() {
         palestra_id: palestraScelta.id,
         palestra: palestraScelta.name,
       },
+      palestraSelezionata: palestraScelta,
       partiteDelGiorno,
       segnalazioni,
     });
@@ -1132,7 +1214,7 @@ export default function App() {
                 required
                 value={orarioPartita}
                 onChange={(evento) => setOrarioPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1159,7 +1241,7 @@ export default function App() {
             </div>
 
             {/* Menu a tendina Palestra collegato alla tabella palestre */}
-            <div className="md:col-span-3">
+            <div className="md:col-span-4">
               <label
                 htmlFor="selectPalestra"
                 className="mb-1 block text-xs font-semibold text-slate-700"
@@ -1182,6 +1264,29 @@ export default function App() {
               </select>
             </div>
 
+            {/* Dati portati dietro automaticamente dalla palestra selezionata */}
+            <div className="md:col-span-8">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                {palestraCorrente ? (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>
+                      <strong>Indirizzo:</strong> {palestraCorrente.indirizzo || '—'}
+                    </span>
+                    <span>
+                      <strong>Comune:</strong> {palestraCorrente.comune || '—'}
+                    </span>
+                    <span>
+                      <strong>Provincia:</strong> {palestraCorrente.provincia || '—'}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-slate-500">
+                    Seleziona una palestra per visualizzare indirizzo, comune e provincia.
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="md:col-span-12">
               <button
                 type="submit"
@@ -1197,13 +1302,13 @@ export default function App() {
             </div>
           </form>
 
-          {/* Aggiunta rapida nuova squadra, nuovo evento, nuovo avversario e nuova palestra */}
-          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Aggiunta rapida nuova squadra, nuovo evento, nuovo avversario */}
+          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-3">
             <form
               onSubmit={gestisciAggiuntaSquadra}
-              className="flex flex-wrap items-end gap-2"
+              className="flex min-w-0 items-end gap-2"
             >
-              <div className="min-w-[140px] flex-1">
+              <div className="min-w-0 flex-1">
                 <label
                   htmlFor="inputNuovaSquadra"
                   className="mb-1 block text-xs font-medium text-slate-600"
@@ -1216,20 +1321,23 @@ export default function App() {
                   placeholder="es. Under 16 F"
                   value={nuovaSquadraNome}
                   onChange={(evento) => setNuovaSquadraNome(evento.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={aggiuntaSquadraInCorso}
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaSquadraInCorso ? 'Aggiunta...' : 'Aggiungi squadra*'}
               </button>
             </form>
 
-            <form onSubmit={gestisciAggiuntaEvento} className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[140px] flex-1">
+            <form
+              onSubmit={gestisciAggiuntaEvento}
+              className="flex min-w-0 items-end gap-2"
+            >
+              <div className="min-w-0 flex-1">
                 <label
                   htmlFor="inputNuovoEvento"
                   className="mb-1 block text-xs font-medium text-slate-600"
@@ -1242,13 +1350,13 @@ export default function App() {
                   placeholder="es. 1DM / U16F"
                   value={nuovoEventoValore}
                   onChange={(evento) => setNuovoEventoValore(evento.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={aggiuntaEventoInCorso}
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaEventoInCorso ? 'Aggiunta...' : '+ Evento'}
               </button>
@@ -1256,9 +1364,9 @@ export default function App() {
 
             <form
               onSubmit={gestisciAggiuntaAvversario}
-              className="flex flex-wrap items-end gap-2"
+              className="flex min-w-0 items-end gap-2"
             >
-              <div className="min-w-[140px] flex-1">
+              <div className="min-w-0 flex-1">
                 <label
                   htmlFor="inputNuovoAvversario"
                   className="mb-1 block text-xs font-medium text-slate-600"
@@ -1271,47 +1379,103 @@ export default function App() {
                   placeholder="es. Volley Milano"
                   value={nuovoAvversarioValore}
                   onChange={(evento) => setNuovoAvversarioValore(evento.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={aggiuntaAvversarioInCorso}
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaAvversarioInCorso ? 'Aggiunta...' : '+ Avversario'}
               </button>
             </form>
+          </div>
 
-            <form
-              onSubmit={gestisciAggiuntaPalestra}
-              className="flex flex-wrap items-end gap-2"
-            >
-              <div className="min-w-[140px] flex-1">
-                <label
-                  htmlFor="inputNuovaPalestra"
-                  className="mb-1 block text-xs font-medium text-slate-600"
-                >
-                  Nuova palestra
-                </label>
-                <input
-                  id="inputNuovaPalestra"
-                  type="text"
-                  placeholder="es. PalaBollate"
-                  value={nuovaPalestraNome}
-                  onChange={(evento) => setNuovaPalestraNome(evento.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
+          {/* Inserimento nuova palestra su 4 campi: nome, indirizzo, comune, provincia */}
+          <form
+            onSubmit={gestisciAggiuntaPalestra}
+            className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
+          >
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="inputNuovaPalestra"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Nome palestra *
+              </label>
+              <input
+                id="inputNuovaPalestra"
+                type="text"
+                placeholder="es. PalaBollate"
+                value={nuovaPalestraNome}
+                onChange={(evento) => setNuovaPalestraNome(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-4">
+              <label
+                htmlFor="inputNuovaPalestraIndirizzo"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Indirizzo
+              </label>
+              <input
+                id="inputNuovaPalestraIndirizzo"
+                type="text"
+                placeholder="es. Via Repubblica 12"
+                value={nuovaPalestraIndirizzo}
+                onChange={(evento) => setNuovaPalestraIndirizzo(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="inputNuovaPalestraComune"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Comune
+              </label>
+              <input
+                id="inputNuovaPalestraComune"
+                type="text"
+                placeholder="es. Bollate"
+                value={nuovaPalestraComune}
+                onChange={(evento) => setNuovaPalestraComune(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-1">
+              <label
+                htmlFor="inputNuovaPalestraProvincia"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Prov.
+              </label>
+              <input
+                id="inputNuovaPalestraProvincia"
+                type="text"
+                maxLength={2}
+                placeholder="MI"
+                value={nuovaPalestraProvincia}
+                onChange={(evento) => setNuovaPalestraProvincia(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
               <button
                 type="submit"
                 disabled={aggiuntaPalestraInCorso}
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="w-full shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Palestra'}
               </button>
-            </form>
-          </div>
+            </div>
+          </form>
         </section>
 
         {/* Barra Filtri */}
@@ -1459,6 +1623,11 @@ export default function App() {
                     const conflittiRiga =
                       esitoControllo?.dettaglioPerPartita.get(partita.id) ?? [];
                     const haEvidenzaAudit = conflittiRiga.length > 0;
+                    const dettaglioPalestraRiga = trovaDettaglioPalestra(
+                      partita.palestraId,
+                      partita.palestra
+                    );
+                    const infoIndirizzoRiga = formattaIndirizzoPalestra(dettaglioPalestraRiga);
 
                     return (
                       <tr
@@ -1527,7 +1696,12 @@ export default function App() {
                             {partita.casa ? 'Casa' : 'Trasferta'}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">{partita.palestra}</td>
+                        <td className="px-4 py-3 text-slate-700">
+                          <div className="font-medium text-slate-900">{partita.palestra}</div>
+                          {infoIndirizzoRiga && (
+                            <div className="text-xs text-slate-500">{infoIndirizzoRiga}</div>
+                          )}
+                        </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="inline-flex gap-2">
                             <button
@@ -1597,6 +1771,12 @@ export default function App() {
                   <strong>{bozzaValidazione.payload.palestra}</strong> (
                   {bozzaValidazione.payload.casa ? 'Casa' : 'Trasferta'})
                 </p>
+                {formattaIndirizzoPalestra(bozzaValidazione.palestraSelezionata) && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Ubicazione palestra:{' '}
+                    {formattaIndirizzoPalestra(bozzaValidazione.palestraSelezionata)}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -1676,6 +1856,12 @@ export default function App() {
                             bozzaValidazione.payload.orario;
 
                         const haEvidenza = evidenziaSquadra || evidenziaPalestraOrario;
+                        const dettaglioGaraPalestra = trovaDettaglioPalestra(
+                          garaGiorno.palestraId,
+                          garaGiorno.palestra
+                        );
+                        const luogoGaraPalestra =
+                          formattaIndirizzoPalestra(dettaglioGaraPalestra);
 
                         return (
                           <tr
@@ -1704,9 +1890,14 @@ export default function App() {
                             </td>
                             <td className="px-3 py-2">{garaGiorno.avversario || '—'}</td>
                             <td className="px-3 py-2">
-                              {garaGiorno.palestra}
+                              <div>{garaGiorno.palestra}</div>
+                              {luogoGaraPalestra && (
+                                <div className="text-[11px] text-slate-500">
+                                  {luogoGaraPalestra}
+                                </div>
+                              )}
                               {evidenziaPalestraOrario && (
-                                <span className="ml-1.5 rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                <span className="mt-0.5 inline-block rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
                                   Stessa ora/palestra
                                 </span>
                               )}
