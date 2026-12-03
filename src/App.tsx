@@ -1,4 +1,3 @@
-
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabaseClient';
 
@@ -13,6 +12,7 @@ interface PartitaRecord {
   evento: string;
   teamId?: string | null;
   squadra: string;
+  avversario: string;
   data: string;
   orario: string;
   casa: boolean;
@@ -40,6 +40,7 @@ interface BozzaValidazione {
     evento: string | null;
     team_id: string;
     squadra: string;
+    avversario: string | null;
     data: string;
     orario: string;
     casa: boolean;
@@ -54,8 +55,8 @@ function normalizzaTesto(valore: string): string {
   return valore.trim().toLowerCase();
 }
 
-function estraiValoreSingoloEvento(riga: Record<string, unknown>): string {
-  const candidati = ['nome', 'name', 'evento', 'codice', 'id'];
+function estraiValoreSingoloCampo(riga: Record<string, unknown>): string {
+  const candidati = ['nome', 'name', 'avversario', 'evento', 'codice', 'id'];
   for (let indice = 0; indice < candidati.length; indice += 1) {
     const chiave = candidati[indice];
     const valore = riga[chiave];
@@ -67,6 +68,16 @@ function estraiValoreSingoloEvento(riga: Record<string, unknown>): string {
     (valore): valore is string => typeof valore === 'string' && valore.trim() !== ''
   );
   return valoriStringa[0]?.trim() ?? '';
+}
+
+function rilevaColonnaSingola(
+  righe: Record<string, unknown>[],
+  preferenze: string[]
+): string {
+  if (righe.length === 0) return preferenze[0] ?? 'nome';
+  const primaRiga = righe[0];
+  const chiavi = Object.keys(primaRiga);
+  return preferenze.find((c) => c in primaRiga) ?? chiavi[0] ?? 'nome';
 }
 
 function formattaDataItaliana(dataIso: string): string {
@@ -157,6 +168,8 @@ function analizzaConflittiElenco(elencoPartite: PartitaRecord[]): {
 export default function App() {
   const [listaEventi, setListaEventi] = useState<string[]>([]);
   const [colonnaEventoDb, setColonnaEventoDb] = useState<string>('nome');
+  const [listaAvversari, setListaAvversari] = useState<string[]>([]);
+  const [colonnaAvversarioDb, setColonnaAvversarioDb] = useState<string>('nome');
   const [listaSquadre, setListaSquadre] = useState<OpzioneEntita[]>([]);
   const [listaPalestre, setListaPalestre] = useState<OpzioneEntita[]>([]);
   const [partite, setPartite] = useState<PartitaRecord[]>([]);
@@ -174,17 +187,21 @@ export default function App() {
   // Popup di verifica pre-salvataggio
   const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
 
-  // Inserimento rapido nuova palestra e nuovo evento
+  // Inserimento rapido nuova palestra, nuovo evento, nuovo avversario
   const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
   const [aggiuntaPalestraInCorso, setAggiuntaPalestraInCorso] = useState<boolean>(false);
   const [nuovoEventoValore, setNuovoEventoValore] = useState<string>('');
   const [aggiuntaEventoInCorso, setAggiuntaEventoInCorso] = useState<boolean>(false);
+  const [nuovoAvversarioValore, setNuovoAvversarioValore] = useState<string>('');
+  const [aggiuntaAvversarioInCorso, setAggiuntaAvversarioInCorso] =
+    useState<boolean>(false);
 
   // Stato del form Nuova Partita / Modifica Partita
   const [idInModifica, setIdInModifica] = useState<string | null>(null);
   const [numeroPartita, setNumeroPartita] = useState<string>('');
   const [eventoSelezionato, setEventoSelezionato] = useState<string>('');
   const [teamIdSelezionato, setTeamIdSelezionato] = useState<string>('');
+  const [avversarioSelezionato, setAvversarioSelezionato] = useState<string>('');
   const [dataPartita, setDataPartita] = useState<string>('');
   const [orarioPartita, setOrarioPartita] = useState<string>('');
   const [casaTrasferta, setCasaTrasferta] = useState<'Casa' | 'Trasferta'>('Casa');
@@ -193,6 +210,7 @@ export default function App() {
   // Filtri vista
   const [filtroMese, setFiltroMese] = useState<string>('');
   const [filtroEvento, setFiltroEvento] = useState<string>('tutti');
+  const [filtroAvversario, setFiltroAvversario] = useState<string>('tutti');
   const [filtroPalestra, setFiltroPalestra] = useState<string>('tutte');
   const [filtroSquadra, setFiltroSquadra] = useState<string>('tutte');
 
@@ -205,28 +223,47 @@ export default function App() {
     }
 
     const righe = (data ?? []) as Record<string, unknown>[];
-    if (righe.length > 0) {
-      const primaRiga = righe[0];
-      const chiavi = Object.keys(primaRiga);
-      const chiavePreferita =
-        ['nome', 'name', 'evento', 'codice', 'id'].find((c) => c in primaRiga) ??
-        chiavi[0] ??
-        'nome';
-      setColonnaEventoDb(chiavePreferita);
-    }
+    setColonnaEventoDb(
+      rilevaColonnaSingola(righe, ['nome', 'name', 'evento', 'codice', 'id'])
+    );
 
     const valoriUnici = new Map<string, string>();
     righe.forEach((riga) => {
-      const valore = estraiValoreSingoloEvento(riga);
+      const valore = estraiValoreSingoloCampo(riga);
       if (valore !== '') {
         valoriUnici.set(normalizzaTesto(valore), valore);
       }
     });
 
-    const ordinati = Array.from(valoriUnici.values()).sort((a, b) =>
-      a.localeCompare(b, 'it')
+    setListaEventi(
+      Array.from(valoriUnici.values()).sort((a, b) => a.localeCompare(b, 'it'))
     );
-    setListaEventi(ordinati);
+  }
+
+  async function caricaAvversari() {
+    const { data, error } = await supabase.from('avversari').select('*');
+
+    if (error) {
+      setErroreMessaggio(`Errore caricamento avversari: ${error.message}`);
+      return;
+    }
+
+    const righe = (data ?? []) as Record<string, unknown>[];
+    setColonnaAvversarioDb(
+      rilevaColonnaSingola(righe, ['nome', 'name', 'avversario', 'codice', 'id'])
+    );
+
+    const valoriUnici = new Map<string, string>();
+    righe.forEach((riga) => {
+      const valore = estraiValoreSingoloCampo(riga);
+      if (valore !== '') {
+        valoriUnici.set(normalizzaTesto(valore), valore);
+      }
+    });
+
+    setListaAvversari(
+      Array.from(valoriUnici.values()).sort((a, b) => a.localeCompare(b, 'it'))
+    );
   }
 
   async function caricaSquadre() {
@@ -264,7 +301,7 @@ export default function App() {
     const { data, error } = await supabase
       .from('partite')
       .select(
-        'id, numero, evento, team_id, squadra, data, orario, casa, palestra_id, palestra, created_at'
+        'id, numero, evento, team_id, squadra, avversario, data, orario, casa, palestra_id, palestra, created_at'
       )
       .order('data', { ascending: true })
       .order('orario', { ascending: true });
@@ -281,6 +318,7 @@ export default function App() {
       evento: riga.evento ? String(riga.evento) : '',
       teamId: riga.team_id ? String(riga.team_id) : null,
       squadra: String(riga.squadra ?? ''),
+      avversario: riga.avversario ? String(riga.avversario) : '',
       data: String(riga.data ?? ''),
       orario: String(riga.orario ?? ''),
       casa: Boolean(riga.casa),
@@ -295,6 +333,7 @@ export default function App() {
 
   useEffect(() => {
     void caricaEventi();
+    void caricaAvversari();
     void caricaSquadre();
     void caricaPalestre();
     void caricaPartite();
@@ -356,6 +395,42 @@ export default function App() {
     setEventoSelezionato(valorePulito);
   }
 
+  async function gestisciAggiuntaAvversario(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const valorePulito = nuovoAvversarioValore.trim();
+    if (!valorePulito) {
+      setErroreMessaggio('Inserisci il nome o codice dell’avversario.');
+      return;
+    }
+
+    const duplicato = listaAvversari.some(
+      (item) => normalizzaTesto(item) === normalizzaTesto(valorePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questo avversario è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaAvversarioInCorso(true);
+    const { error } = await supabase
+      .from('avversari')
+      .insert([{ [colonnaAvversarioDb]: valorePulito }]);
+    setAggiuntaAvversarioInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta avversario: ${error.message}`);
+      return;
+    }
+
+    setNuovoAvversarioValore('');
+    setAvvisoSuccesso('Avversario aggiunto correttamente.');
+    await caricaAvversari();
+    setAvversarioSelezionato(valorePulito);
+  }
+
   async function gestisciAggiuntaPalestra(eventoForm: React.FormEvent<HTMLFormElement>) {
     eventoForm.preventDefault();
     setErroreMessaggio('');
@@ -401,6 +476,7 @@ export default function App() {
     setNumeroPartita('');
     setEventoSelezionato('');
     setTeamIdSelezionato('');
+    setAvversarioSelezionato('');
     setDataPartita('');
     setOrarioPartita('');
     setCasaTrasferta('Casa');
@@ -431,6 +507,7 @@ export default function App() {
     setNumeroPartita(partita.numero);
     setEventoSelezionato(partita.evento);
     setTeamIdSelezionato(matchSquadraPerId?.id ?? matchSquadraPerNome?.id ?? '');
+    setAvversarioSelezionato(partita.avversario);
     setDataPartita(partita.data);
     setOrarioPartita(formattaOrario(partita.orario));
     setCasaTrasferta(partita.casa ? 'Casa' : 'Trasferta');
@@ -456,6 +533,7 @@ export default function App() {
 
     const numeroPulito = numeroPartita.trim();
     const eventoPulito = eventoSelezionato.trim();
+    const avversarioPulito = avversarioSelezionato.trim();
     const orarioNuovoPulito = formattaOrario(orarioPartita);
     const altrePartite = partite.filter((item) => item.id !== idInModifica);
     const partiteDelGiorno = altrePartite
@@ -500,6 +578,7 @@ export default function App() {
         evento: eventoPulito !== '' ? eventoPulito : null,
         team_id: squadraScelta.id,
         squadra: squadraScelta.name,
+        avversario: avversarioPulito !== '' ? avversarioPulito : null,
         data: dataPartita,
         orario: orarioNuovoPulito,
         casa: casaTrasferta === 'Casa',
@@ -588,6 +667,20 @@ export default function App() {
     return Array.from(mappa.values()).sort((a, b) => a.localeCompare(b, 'it'));
   }, [listaEventi, partite]);
 
+  const opzioniAvversariFiltro = useMemo(() => {
+    const mappa = new Map<string, string>();
+    listaAvversari.forEach((av) => {
+      if (av.trim() !== '') mappa.set(normalizzaTesto(av), av.trim());
+    });
+    partite.forEach((p) => {
+      if (p.avversario.trim() !== '') {
+        const chiave = normalizzaTesto(p.avversario);
+        if (!mappa.has(chiave)) mappa.set(chiave, p.avversario.trim());
+      }
+    });
+    return Array.from(mappa.values()).sort((a, b) => a.localeCompare(b, 'it'));
+  }, [listaAvversari, partite]);
+
   const opzioniPalestreFiltro = useMemo(() => {
     const mappaNomi = new Map<string, string>();
 
@@ -626,6 +719,12 @@ export default function App() {
         return false;
       }
       if (
+        filtroAvversario !== 'tutti' &&
+        normalizzaTesto(item.avversario) !== normalizzaTesto(filtroAvversario)
+      ) {
+        return false;
+      }
+      if (
         filtroPalestra !== 'tutte' &&
         normalizzaTesto(item.palestra) !== normalizzaTesto(filtroPalestra)
       ) {
@@ -649,6 +748,7 @@ export default function App() {
     esitoControllo,
     filtroMese,
     filtroEvento,
+    filtroAvversario,
     filtroPalestra,
     filtroSquadra,
     listaSquadre,
@@ -760,7 +860,8 @@ export default function App() {
                           {gara.numero ? `[N° ${gara.numero}] ` : ''}
                           {gara.evento ? `[${gara.evento}] ` : ''}
                           {formattaDataItaliana(gara.data)} · {formattaOrario(gara.orario)}{' '}
-                          — {gara.squadra} ({gara.palestra})
+                          — {gara.squadra}
+                          {gara.avversario ? ` vs ${gara.avversario}` : ''} ({gara.palestra})
                         </p>
                         <button
                           type="button"
@@ -871,6 +972,29 @@ export default function App() {
               </select>
             </div>
 
+            {/* Menu a tendina Avversario collegato alla tabella avversari */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="selectAvversario"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Avversario
+              </label>
+              <select
+                id="selectAvversario"
+                value={avversarioSelezionato}
+                onChange={(evento) => setAvversarioSelezionato(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Seleziona avversario</option>
+                {listaAvversari.map((avversarioItem) => (
+                  <option key={avversarioItem} value={avversarioItem}>
+                    {avversarioItem}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="md:col-span-2">
               <label
                 htmlFor="inputData"
@@ -905,12 +1029,12 @@ export default function App() {
               />
             </div>
 
-            <div className="md:col-span-1">
+            <div className="md:col-span-2">
               <label
                 htmlFor="selectCasaTrasferta"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Campo *
+                Casa / Trasferta *
               </label>
               <select
                 id="selectCasaTrasferta"
@@ -920,10 +1044,10 @@ export default function App() {
                     evento.target.value === 'Trasferta' ? 'Trasferta' : 'Casa'
                   )
                 }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="Casa">Casa</option>
-                <option value="Trasferta">Trasf.</option>
+                <option value="Trasferta">Trasferta</option>
               </select>
             </div>
 
@@ -966,10 +1090,10 @@ export default function App() {
             </div>
           </form>
 
-          {/* Aggiunta rapida nuovo evento e nuova palestra */}
-          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-2">
+          {/* Aggiunta rapida nuovo evento, nuovo avversario e nuova palestra */}
+          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-3">
             <form onSubmit={gestisciAggiuntaEvento} className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[180px] flex-1">
+              <div className="min-w-[160px] flex-1">
                 <label
                   htmlFor="inputNuovoEvento"
                   className="mb-1 block text-xs font-medium text-slate-600"
@@ -988,9 +1112,38 @@ export default function App() {
               <button
                 type="submit"
                 disabled={aggiuntaEventoInCorso}
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
-                {aggiuntaEventoInCorso ? 'Aggiunta...' : '+ Aggiungi Evento'}
+                {aggiuntaEventoInCorso ? 'Aggiunta...' : '+ Evento'}
+              </button>
+            </form>
+
+            <form
+              onSubmit={gestisciAggiuntaAvversario}
+              className="flex flex-wrap items-end gap-2"
+            >
+              <div className="min-w-[160px] flex-1">
+                <label
+                  htmlFor="inputNuovoAvversario"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Aggiungi nuovo avversario
+                </label>
+                <input
+                  id="inputNuovoAvversario"
+                  type="text"
+                  placeholder="es. Volley Milano"
+                  value={nuovoAvversarioValore}
+                  onChange={(evento) => setNuovoAvversarioValore(evento.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={aggiuntaAvversarioInCorso}
+                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+              >
+                {aggiuntaAvversarioInCorso ? 'Aggiunta...' : '+ Avversario'}
               </button>
             </form>
 
@@ -998,7 +1151,7 @@ export default function App() {
               onSubmit={gestisciAggiuntaPalestra}
               className="flex flex-wrap items-end gap-2"
             >
-              <div className="min-w-[180px] flex-1">
+              <div className="min-w-[160px] flex-1">
                 <label
                   htmlFor="inputNuovaPalestra"
                   className="mb-1 block text-xs font-medium text-slate-600"
@@ -1017,9 +1170,9 @@ export default function App() {
               <button
                 type="submit"
                 disabled={aggiuntaPalestraInCorso}
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
-                {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Aggiungi Palestra'}
+                {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Palestra'}
               </button>
             </form>
           </div>
@@ -1047,6 +1200,20 @@ export default function App() {
             {opzioniEventiFiltro.map((eventoItem) => (
               <option key={eventoItem} value={eventoItem}>
                 {eventoItem}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtra per avversario"
+            value={filtroAvversario}
+            onChange={(evento) => setFiltroAvversario(evento.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti gli avversari</option>
+            {opzioniAvversariFiltro.map((avversarioItem) => (
+              <option key={avversarioItem} value={avversarioItem}>
+                {avversarioItem}
               </option>
             ))}
           </select>
@@ -1081,6 +1248,7 @@ export default function App() {
 
           {(filtroMese ||
             filtroEvento !== 'tutti' ||
+            filtroAvversario !== 'tutti' ||
             filtroPalestra !== 'tutte' ||
             filtroSquadra !== 'tutte' ||
             mostraSoloConflitti) && (
@@ -1089,6 +1257,7 @@ export default function App() {
               onClick={() => {
                 setFiltroMese('');
                 setFiltroEvento('tutti');
+                setFiltroAvversario('tutti');
                 setFiltroPalestra('tutte');
                 setFiltroSquadra('tutte');
                 setMostraSoloConflitti(false);
@@ -1111,6 +1280,7 @@ export default function App() {
                   <th className="px-4 py-3">Data</th>
                   <th className="px-4 py-3">Orario</th>
                   <th className="px-4 py-3">Squadra</th>
+                  <th className="px-4 py-3">Avversario</th>
                   <th className="px-4 py-3">Casa / Trasferta</th>
                   <th className="px-4 py-3">Palestra</th>
                   <th className="px-4 py-3 text-right">Azioni</th>
@@ -1119,13 +1289,13 @@ export default function App() {
               <tbody className="divide-y divide-slate-100">
                 {caricamento ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
                       Caricamento partite in corso...
                     </td>
                   </tr>
                 ) : partiteFiltrate.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
                       Nessuna partita trovata per i filtri selezionati.
                     </td>
                   </tr>
@@ -1179,6 +1349,11 @@ export default function App() {
                                 </p>
                               ))}
                             </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-800">
+                          {partita.avversario || (
+                            <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
@@ -1250,8 +1425,11 @@ export default function App() {
                       {bozzaValidazione.payload.evento}
                     </span>
                   )}
-                  <strong>{bozzaValidazione.payload.squadra}</strong> ·{' '}
-                  <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
+                  <strong>{bozzaValidazione.payload.squadra}</strong>
+                  {bozzaValidazione.payload.avversario
+                    ? ` vs ${bozzaValidazione.payload.avversario}`
+                    : ''}{' '}
+                  · <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
                   <strong>{bozzaValidazione.payload.palestra}</strong> (
                   {bozzaValidazione.payload.casa ? 'Casa' : 'Trasferta'})
                 </p>
@@ -1307,6 +1485,7 @@ export default function App() {
                         <th className="px-3 py-2">Evento</th>
                         <th className="px-3 py-2">Orario</th>
                         <th className="px-3 py-2">Squadra</th>
+                        <th className="px-3 py-2">Avversario</th>
                         <th className="px-3 py-2">Palestra</th>
                         <th className="px-3 py-2">Campo</th>
                       </tr>
@@ -1355,6 +1534,7 @@ export default function App() {
                                 </span>
                               )}
                             </td>
+                            <td className="px-3 py-2">{garaGiorno.avversario || '—'}</td>
                             <td className="px-3 py-2">
                               {garaGiorno.palestra}
                               {evidenziaPalestraOrario && (
