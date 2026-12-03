@@ -109,11 +109,14 @@ function formattaMascheraData(valoreInput: string): string {
 function normalizzaDataGgMmAaaa(valore: unknown): string {
   if (!valore) return '';
   const testo = String(valore).trim();
+  if (testo.startsWith('0001-01-01') || testo.startsWith('01/01/0001')) {
+    return '';
+  }
   const matchIso = testo.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (matchIso) {
     return `${matchIso[3]}/${matchIso[2]}/${matchIso[1]}`;
   }
-  const matchIt = testo.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const matchIt = testo.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   if (matchIt) {
     return `${matchIt[1]}/${matchIt[2]}/${matchIt[3]}`;
   }
@@ -138,13 +141,15 @@ function dataGgMmAaaaValida(dataGgMmAaaa: string): boolean {
 }
 
 function dataGgMmAaaaInIso(dataGgMmAaaa: string): string {
-  const match = dataGgMmAaaa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const pulita = normalizzaDataGgMmAaaa(dataGgMmAaaa);
+  const match = pulita.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   if (!match) return '';
   return `${match[3]}-${match[2]}-${match[1]}`;
 }
 
 function calcolaGiornoSettimana(dataGgMmAaaa: string): string {
-  const match = dataGgMmAaaa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const pulita = normalizzaDataGgMmAaaa(dataGgMmAaaa);
+  const match = pulita.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   if (!match) return '';
   const giorno = Number(match[1]);
   const mese = Number(match[2]);
@@ -163,6 +168,7 @@ function formattaMascheraOrario(valoreInput: string): string {
 function formattaOrario(orarioValore: string): string {
   if (!orarioValore) return '';
   const pulito = orarioValore.trim();
+  if (pulito === '00:00:00' || pulito === '00:00') return '';
   const match = pulito.match(/^(\d{1,2}):(\d{2})/);
   if (match) {
     const ore = match[1].padStart(2, '0');
@@ -267,7 +273,7 @@ function analizzaConflittiElenco(elencoPartite: PartitaRecord[]): {
     for (let indiceB = 0; indiceB < elencoPartite.length; indiceB += 1) {
       if (indiceA === indiceB) continue;
       const garaB = elencoPartite[indiceB];
-      if (garaA.data !== garaB.data) continue;
+      if (!garaA.data || !garaB.data || garaA.data !== garaB.data) continue;
 
       const orarioPulitoB = formattaOrario(garaB.orario);
 
@@ -781,6 +787,7 @@ export default function App() {
     setOrarioPartita(orarioFormattato);
     setCasaTrasferta(partita.casa);
     setPalestraIdSelezionata(matchPalestra?.id ?? '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function preparaPopupValidazione(eventoForm: React.FormEvent<HTMLFormElement>) {
@@ -1875,7 +1882,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => avviaModificaPartita(partita)}
-                              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                              className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-950 hover:bg-amber-100"
                             >
                               Modifica
                             </button>
