@@ -29,7 +29,6 @@ interface PartitaRecord {
   casa: TipoCampoGara;
   palestraId?: string | null;
   palestra: string;
-  createdAt?: string;
 }
 
 interface SegnalazioneGara {
@@ -187,6 +186,12 @@ function formattaIndirizzoPalestra(palestra?: PalestraDettaglio | null): string 
   const localita = partiLocalita.join(' ');
   const pezzi = [palestra.indirizzo.trim(), localita].filter((p) => p !== '');
   return pezzi.join(' — ');
+}
+
+function badgeCampoClasse(campo: TipoCampoGara): string {
+  if (campo === 'Casa') return 'bg-blue-100 text-blue-800';
+  if (campo === 'Trasferta') return 'bg-slate-100 text-slate-700';
+  return 'bg-amber-100 text-amber-800';
 }
 
 function estraiValoreSingoloCampo(riga: Record<string, unknown>): string {
@@ -441,7 +446,7 @@ export default function App() {
     const { data, error } = await supabase
       .from('partite')
       .select(
-        'id, numero, evento, team_id, squadra, avversario, data, giorno, orario, casa, palestra_id, palestra, created_at'
+        'id, numero, evento, team_id, squadra, avversario, data, giorno, orario, casa, palestra_id, palestra'
       );
 
     if (error) {
@@ -467,7 +472,6 @@ export default function App() {
         casa: normalizzaCampoGara(riga.casa),
         palestraId: riga.palestra_id ? String(riga.palestra_id) : null,
         palestra: String(riga.palestra ?? ''),
-        createdAt: riga.created_at ? String(riga.created_at) : undefined,
       };
     });
 
@@ -1679,9 +1683,9 @@ export default function App() {
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutti">Tutti i campi (Casa/Trasferta/N/A)</option>
+            <option value="N/A">N/A</option>
             <option value="Casa">Casa</option>
             <option value="Trasferta">Trasferta</option>
-            <option value="N/A">N/A</option>
           </select>
 
           {(filtroMese ||
