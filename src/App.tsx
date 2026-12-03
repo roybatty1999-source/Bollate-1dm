@@ -1039,7 +1039,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <div className="mx-auto max-w-6xl px-4 py-8">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         {/* Intestazione */}
         <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
@@ -1718,19 +1718,19 @@ export default function App() {
         {/* Tabella Partite */}
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="min-w-full border-collapse text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <table className="w-full border-collapse text-left text-[13px]">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Numero</th>
-                  <th className="px-4 py-3">Evento</th>
-                  <th className="px-4 py-3">Data</th>
-                  <th className="px-4 py-3">Giorno</th>
-                  <th className="px-4 py-3">Orario</th>
-                  <th className="px-4 py-3">Squadra</th>
-                  <th className="px-4 py-3">Avversario</th>
-                  <th className="px-4 py-3">Casa / Trasferta</th>
-                  <th className="px-4 py-3">Palestra</th>
-                  <th className="px-4 py-3 text-right">Azioni</th>
+                  <th className="whitespace-nowrap px-3 py-3">N°</th>
+                  <th className="whitespace-nowrap px-3 py-3">Evento</th>
+                  <th className="whitespace-nowrap px-3 py-3">Data</th>
+                  <th className="whitespace-nowrap px-3 py-3">Giorno</th>
+                  <th className="whitespace-nowrap px-3 py-3">Ora</th>
+                  <th className="whitespace-nowrap px-3 py-3">Squadra</th>
+                  <th className="min-w-[160px] px-3 py-3">Avversario</th>
+                  <th className="whitespace-nowrap px-3 py-3">Campo</th>
+                  <th className="min-w-[200px] px-3 py-3">Palestra</th>
+                  <th className="whitespace-nowrap px-3 py-3 text-right">Azioni</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1760,20 +1760,20 @@ export default function App() {
                     return (
                       <tr
                         key={partita.id}
-                        className={
-                          haEvidenzaAudit ? 'bg-amber-50/80' : 'hover:bg-slate-50'
-                        }
+                        className={`align-middle ${
+                          haEvidenzaAudit ? 'bg-amber-50/80' : 'hover:bg-slate-50/80'
+                        }`}
                       >
-                        <td className="whitespace-nowrap px-4 py-3">
+                        <td className="whitespace-nowrap px-3 py-2.5">
                           {partita.numero ? (
-                            <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold tracking-wide text-blue-800">
+                            <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-800">
                               #{partita.numero}
                             </span>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3">
+                        <td className="whitespace-nowrap px-3 py-2.5">
                           {partita.evento ? (
                             <span className="inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-800">
                               {partita.evento}
@@ -1782,21 +1782,25 @@ export default function App() {
                             <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
-                          {normalizzaDataGgMmAaaa(partita.data)}
+                        <td className="whitespace-nowrap px-3 py-2.5 font-medium text-slate-800">
+                          {normalizzaDataGgMmAaaa(partita.data) || (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
                           {partita.giorno || (
                             <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
-                          {formattaOrario(partita.orario)}
+                        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-700">
+                          {formattaOrario(partita.orario) || (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-900">
+                        <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-slate-900">
                           <div>{partita.squadra}</div>
                           {haEvidenzaAudit && (
-                            <div className="mt-1 space-y-1">
+                            <div className="mt-1 space-y-1 whitespace-normal">
                               {conflittiRiga.map((segItem, idx) => (
                                 <p
                                   key={`${partita.id}-${idx}`}
@@ -1808,12 +1812,12 @@ export default function App() {
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-slate-800">
+                        <td className="max-w-[220px] px-3 py-2.5 leading-snug text-slate-800">
                           {partita.avversario || (
                             <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3">
+                        <td className="whitespace-nowrap px-3 py-2.5">
                           <span
                             className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${badgeCampoClasse(
                               partita.casa
@@ -1822,25 +1826,27 @@ export default function App() {
                             {partita.casa}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">
+                        <td className="max-w-[260px] px-3 py-2.5 leading-snug text-slate-700">
                           <div className="font-medium text-slate-900">{partita.palestra}</div>
                           {infoIndirizzoRiga && (
-                            <div className="text-xs text-slate-500">{infoIndirizzoRiga}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">
+                              {infoIndirizzoRiga}
+                            </div>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          <div className="inline-flex gap-2">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => avviaModificaPartita(partita)}
-                              className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                             >
                               Modifica
                             </button>
                             <button
                               type="button"
                               onClick={() => void gestisciEliminazionePartita(partita.id)}
-                              className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                              className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
                             >
                               Elimina
                             </button>
