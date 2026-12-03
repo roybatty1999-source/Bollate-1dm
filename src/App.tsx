@@ -18,9 +18,24 @@ interface PartitaRecord {
   createdAt?: string;
 }
 
-interface ConflittoRilevato {
-  tipo: 'concomitanzaSquadra' | 'sovrapposizionePalestra';
-  messaggio: string;
+interface SegnalazioneGara {
+  tipo: 'stessaSquadraGiorno' | 'stessaPalestraOrario';
+  titolo: string;
+  dettaglio: string;
+}
+
+interface BozzaValidazione {
+  payload: {
+    team_id: string;
+    squadra: string;
+    data: string;
+    orario: string;
+    casa: boolean;
+    palestra_id: string;
+    palestra: string;
+  };
+  partiteDelGiorno: PartitaRecord[];
+  segnalazioni: SegnalazioneGara[];
 }
 
 function normalizzaTesto(valore: string): string {
@@ -39,14 +54,32 @@ function formattaOrario(orarioValore: string): string {
   return orarioValore.slice(0, 5);
 }
 
-function convertiOrarioInMinuti(orarioValore: string): number {
-  const pulito = orarioValore.slice(0, 5);
-  const parti = pulito.split(':');
-  if (parti.length < 2) return 0;
-  const ore = Number(parti[0]);
-  const minuti = Number(parti[1]);
-  if (Number.isNaN(ore) || Number.isNaN(minuti)) return 0;
-  return ore * 60 + minuti;
+function stessaSquadraConfronto(
+  squadraA: { teamId?: string | null; squadra: string },
+  squadraB: { teamId?: string | null; squadra: string }
+): boolean {
+  if (squadraA.teamId && squadraB.teamId && squadraA.teamId === squadraB.teamId) {
+    return true;
+  }
+  const nomeA = normalizzaTesto(squadraA.squadra);
+  const nomeB = normalizzaTesto(squadraB.squadra);
+  return nomeA !== '' && nomeA === nomeB;
+}
+
+function stessaPalestraConfronto(
+  palestraA: { palestraId?: string | null; palestra: string },
+  palestraB: { palestraId?: string | null; palestra: string }
+): boolean {
+  if (
+    palestraA.palestraId &&
+    palestraB.palestraId &&
+    palestraA.palestraId === palestraB.palestraId
+  ) {
+    return true;
+  }
+  const nomeA = normalizzaTesto(palestraA.palestra);
+  const nomeB = normalizzaTesto(palestraB.palestra);
+  return nomeA !== '' && nomeA === nomeB;
 }
 
 export default function App() {
@@ -57,6 +90,9 @@ export default function App() {
   const [salvataggioInCorso, setSalvataggioInCorso] = useState<boolean>(false);
   const [erroreMessaggio, setErroreMessaggio] = useState<string>('');
   const [avvisoSuccesso, setAvvisoSuccesso] = useState<string>('');
+
+  // Popup di verifica pre-salvataggio
+  const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
 
   // Inserimento rapido nuova palestra
   const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
@@ -188,11 +224,13 @@ export default function App() {
     setOrarioPartita('');
     setCasaTrasferta('Casa');
     setPalestraIdSelezionata('');
+    setBozzaValidazione(null);
   }
 
   function avviaModificaPartita(partita: PartitaRecord) {
     setErroreMessaggio('');
     setAvvisoSuccesso('');
+    setBozzaValidazione(null);
     setIdInModifica(partita.id);
 
     const matchSquadraPerId = partita.teamId
@@ -216,7 +254,7 @@ export default function App() {
     setPalestraIdSelezionata(matchPalestraPerId?.id ?? matchPalestraPerNome?.id ?? '');
   }
 
-  async function gestisciSalvataggioPartita(evento: React.FormEvent<HTMLFormElement>) {
+  function preparaPopupValidazione(evento: React.FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     setErroreMessaggio('');
     setAvvisoSuccesso('');
@@ -233,22 +271,73 @@ export default function App() {
       return;
     }
 
-    setSalvataggioInCorso(true);
+    const orarioNuovoPulito = formattaOrario(orarioPartita);
 
-    const payloadPartita = {
-      team_id: squadraScelta.id,
-      squadra: squadraScelta.name,
-      data: dataPartita,
-      orario: orarioPartita,
-      casa: casaTrasferta === 'Casa',
-      palestra_id: palestraScelta.id,
-      palestra: palestraScelta.name,
-    };
+    const altrePartite = partite.filter((item) => item.id !== idInModifica);
+    const partiteDelGiorno = altrePartite
+      .filter((item) => item.data === dataPartita)
+      .sort((a, b) => formattaOrario(a.orario).localeCompare(formattaOrario(b.orario)));
+
+    const segnalazioni: SegnalazioneGara[] = [];
+
+    partiteDelGiorno.forEach((garaEsistente) => {
+      const stessaSquadra = stessaSquadraConfronto(
+        { teamId: squadraScelta.id, squadra: squadraScelta.name },
+        garaEsistente
+      );
+      const stessaPalestra = stessaPalestraConfronto(
+        { palestraId: palestraScelta.id, palestra: palestraScelta.name },
+        garaEsistente
+      );
+      const stessoOrario = formattaOrario(garaEsistente.orario) === orarioNuovoPulito;
+
+      if (stessaSquadra) {
+        segnalazioni.push({
+          tipo: 'stessaSquadraGiorno',
+          titolo: 'Stessa squadra nello stesso giorno',
+          dettaglio: `${squadraScelta.name} ha già in programma una gara il ${formattaDataItaliana(
+            dataPartita
+          )} alle ${formattaOrario(garaEsistente.orario)} presso ${garaEsistente.palestra}.`,
+        });
+      }
+
+      if (stessaPalestra && stessoOrario) {
+        segnalazioni.push({
+          tipo: 'stessaPalestraOrario',
+          titolo: 'Stessa palestra nello stesso orario',
+          dettaglio: `${palestraScelta.name} è già occupata alle ${orarioNuovoPulito} da ${garaEsistente.squadra}.`,
+        });
+      }
+    });
+
+    setBozzaValidazione({
+      payload: {
+        team_id: squadraScelta.id,
+        squadra: squadraScelta.name,
+        data: dataPartita,
+        orario: orarioNuovoPulito,
+        casa: casaTrasferta === 'Casa',
+        palestra_id: palestraScelta.id,
+        palestra: palestraScelta.name,
+      },
+      partiteDelGiorno,
+      segnalazioni,
+    });
+  }
+
+  async function confermaESalvaPartita() {
+    if (!bozzaValidazione) return;
+
+    setSalvataggioInCorso(true);
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const payloadCorrente = bozzaValidazione.payload;
 
     if (idInModifica) {
       const { error } = await supabase
         .from('partite')
-        .update(payloadPartita)
+        .update(payloadCorrente)
         .eq('id', idInModifica);
 
       setSalvataggioInCorso(false);
@@ -264,7 +353,7 @@ export default function App() {
       return;
     }
 
-    const { error } = await supabase.from('partite').insert([payloadPartita]);
+    const { error } = await supabase.from('partite').insert([payloadCorrente]);
     setSalvataggioInCorso(false);
 
     if (error) {
@@ -295,60 +384,6 @@ export default function App() {
     setAvvisoSuccesso('Partita eliminata.');
     await caricaPartite();
   }
-
-  const conflittiPerPartita = useMemo(() => {
-    const mappaConflitti = new Map<string, ConflittoRilevato[]>();
-    const finestraMinuti = 150;
-
-    for (let indiceA = 0; indiceA < partite.length; indiceA += 1) {
-      const partitaA = partite[indiceA];
-      const elencoA: ConflittoRilevato[] = [];
-      const minutiA = convertiOrarioInMinuti(partitaA.orario);
-      const nomeSquadraA = normalizzaTesto(partitaA.squadra);
-      const nomePalestraA = normalizzaTesto(partitaA.palestra);
-
-      for (let indiceB = 0; indiceB < partite.length; indiceB += 1) {
-        if (indiceA === indiceB) continue;
-        const partitaB = partite[indiceB];
-        if (partitaA.data !== partitaB.data) continue;
-
-        const minutiB = convertiOrarioInMinuti(partitaB.orario);
-        const distanzaMinuti = Math.abs(minutiA - minutiB);
-        const nomeSquadraB = normalizzaTesto(partitaB.squadra);
-        const nomePalestraB = normalizzaTesto(partitaB.palestra);
-
-        const stessaSquadra =
-          (partitaA.teamId && partitaB.teamId && partitaA.teamId === partitaB.teamId) ||
-          (nomeSquadraA !== '' && nomeSquadraA === nomeSquadraB);
-
-        if (stessaSquadra) {
-          elencoA.push({
-            tipo: 'concomitanzaSquadra',
-            messaggio: `Concomitanza squadra: ${partitaB.squadra} ha già una partita alle ${formattaOrario(partitaB.orario)}.`,
-          });
-        }
-
-        const stessaPalestra =
-          (partitaA.palestraId &&
-            partitaB.palestraId &&
-            partitaA.palestraId === partitaB.palestraId) ||
-          (nomePalestraA !== '' && nomePalestraA === nomePalestraB);
-
-        if (stessaPalestra && distanzaMinuti <= finestraMinuti) {
-          elencoA.push({
-            tipo: 'sovrapposizionePalestra',
-            messaggio: `Sovrapposizione palestra: ${partitaB.palestra} occupata anche alle ${formattaOrario(partitaB.orario)} (${partitaB.squadra}).`,
-          });
-        }
-      }
-
-      if (elencoA.length > 0) {
-        mappaConflitti.set(partitaA.id, elencoA);
-      }
-    }
-
-    return mappaConflitti;
-  }, [partite]);
 
   const opzioniPalestreFiltro = useMemo(() => {
     const mappaNomi = new Map<string, string>();
@@ -396,14 +431,6 @@ export default function App() {
     });
   }, [partite, filtroMese, filtroPalestra, filtroSquadra, listaSquadre]);
 
-  const totaleConflitti = useMemo(() => {
-    let conteggio = 0;
-    conflittiPerPartita.forEach((lista) => {
-      conteggio += lista.length;
-    });
-    return conteggio;
-  }, [conflittiPerPartita]);
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <div className="mx-auto max-w-6xl px-4 py-8">
@@ -430,13 +457,6 @@ export default function App() {
           </div>
         )}
 
-        {totaleConflitti > 0 && (
-          <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Attenzione: rilevate <strong>{totaleConflitti}</strong> segnalazioni di
-            concomitanza o sovrapposizione palestra nelle partite in calendario.
-          </div>
-        )}
-
         {/* Form Nuova / Modifica Partita */}
         <section className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
@@ -455,7 +475,7 @@ export default function App() {
           </div>
 
           <form
-            onSubmit={gestisciSalvataggioPartita}
+            onSubmit={preparaPopupValidazione}
             className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end"
           >
             {/* Menu a tendina Squadra collegato alla tabella teams */}
@@ -571,8 +591,8 @@ export default function App() {
                 {salvataggioInCorso
                   ? 'Salvataggio...'
                   : idInModifica
-                  ? 'Aggiorna'
-                  : 'Salva Partita'}
+                  ? 'Verifica e Aggiorna'
+                  : 'Verifica e Salva'}
               </button>
             </div>
           </form>
@@ -691,75 +711,226 @@ export default function App() {
                     </td>
                   </tr>
                 ) : (
-                  partiteFiltrate.map((partita) => {
-                    const conflittiPartita = conflittiPerPartita.get(partita.id) ?? [];
-                    const haConflitto = conflittiPartita.length > 0;
-
-                    return (
-                      <tr
-                        key={partita.id}
-                        className={haConflitto ? 'bg-amber-50/70' : 'hover:bg-slate-50'}
-                      >
-                        <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
-                          {formattaDataItaliana(partita.data)}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
-                          {formattaOrario(partita.orario)}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-900">
-                          <div>{partita.squadra}</div>
-                          {haConflitto && (
-                            <div className="mt-1 space-y-1">
-                              {conflittiPartita.map((conflittoItem, idx) => (
-                                <p
-                                  key={`${partita.id}-${idx}`}
-                                  className="text-xs font-normal text-amber-800"
-                                >
-                                  {conflittoItem.messaggio}
-                                </p>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                              partita.casa
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
+                  partiteFiltrate.map((partita) => (
+                    <tr key={partita.id} className="hover:bg-slate-50">
+                      <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
+                        {formattaDataItaliana(partita.data)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                        {formattaOrario(partita.orario)}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        {partita.squadra}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            partita.casa
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {partita.casa ? 'Casa' : 'Trasferta'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{partita.palestra}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => avviaModificaPartita(partita)}
+                            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                           >
-                            {partita.casa ? 'Casa' : 'Trasferta'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">{partita.palestra}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          <div className="inline-flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => avviaModificaPartita(partita)}
-                              className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              Modifica
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void gestisciEliminazionePartita(partita.id)}
-                              className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                            >
-                              Elimina
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                            Modifica
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void gestisciEliminazionePartita(partita.id)}
+                            className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                          >
+                            Elimina
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
           </div>
         </section>
       </div>
+
+      {/* Popup di verifica pre-validazione */}
+      {bozzaValidazione && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titoloPopupValidazione"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
+              <div>
+                <h3
+                  id="titoloPopupValidazione"
+                  className="text-lg font-bold text-slate-900"
+                >
+                  Verifica giornata del {formattaDataItaliana(bozzaValidazione.payload.data)}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Gara in {idInModifica ? 'modifica' : 'creazione'}:{' '}
+                  <strong>{bozzaValidazione.payload.squadra}</strong> ·{' '}
+                  <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
+                  <strong>{bozzaValidazione.payload.palestra}</strong> (
+                  {bozzaValidazione.payload.casa ? 'Casa' : 'Trasferta'})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBozzaValidazione(null)}
+                className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Chiudi
+              </button>
+            </div>
+
+            {/* Segnalazioni di sovrapposizione / concomitanza */}
+            {bozzaValidazione.segnalazioni.length > 0 ? (
+              <div className="mb-5 space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4">
+                <p className="text-sm font-semibold text-amber-950">
+                  Attenzione: rilevate {bozzaValidazione.segnalazioni.length} segnalazioni su
+                  questa gara:
+                </p>
+                {bozzaValidazione.segnalazioni.map((segItem, indice) => (
+                  <div
+                    key={`${segItem.tipo}-${indice}`}
+                    className="rounded-md border border-amber-200 bg-white/90 px-3 py-2 text-xs text-amber-950"
+                  >
+                    <p className="font-semibold">{segItem.titolo}</p>
+                    <p className="mt-0.5 text-amber-900">{segItem.dettaglio}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mb-5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+                Nessuna sovrapposizione di palestra o concomitanza di squadra rilevata in
+                questa giornata.
+              </div>
+            )}
+
+            {/* Elenco partite del giorno */}
+            <div className="mb-6">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Partite già presenti il {formattaDataItaliana(bozzaValidazione.payload.data)} (
+                {bozzaValidazione.partiteDelGiorno.length})
+              </h4>
+
+              {bozzaValidazione.partiteDelGiorno.length === 0 ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                  Non ci sono altre partite registrate in questa data.
+                </p>
+              ) : (
+                <div className="overflow-hidden rounded-lg border border-slate-200">
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                    <thead className="bg-slate-50 font-semibold text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2">Orario</th>
+                        <th className="px-3 py-2">Squadra</th>
+                        <th className="px-3 py-2">Palestra</th>
+                        <th className="px-3 py-2">Campo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {bozzaValidazione.partiteDelGiorno.map((garaGiorno) => {
+                        const evidenziaSquadra = stessaSquadraConfronto(
+                          {
+                            teamId: bozzaValidazione.payload.team_id,
+                            squadra: bozzaValidazione.payload.squadra,
+                          },
+                          garaGiorno
+                        );
+                        const evidenziaPalestraOrario =
+                          stessaPalestraConfronto(
+                            {
+                              palestraId: bozzaValidazione.payload.palestra_id,
+                              palestra: bozzaValidazione.payload.palestra,
+                            },
+                            garaGiorno
+                          ) &&
+                          formattaOrario(garaGiorno.orario) ===
+                            bozzaValidazione.payload.orario;
+
+                        const haEvidenza = evidenziaSquadra || evidenziaPalestraOrario;
+
+                        return (
+                          <tr
+                            key={garaGiorno.id}
+                            className={haEvidenza ? 'bg-amber-50 font-medium' : ''}
+                          >
+                            <td className="whitespace-nowrap px-3 py-2">
+                              {formattaOrario(garaGiorno.orario)}
+                            </td>
+                            <td className="px-3 py-2">
+                              {garaGiorno.squadra}
+                              {evidenziaSquadra && (
+                                <span className="ml-1.5 rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                  Stessa squadra
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2">
+                              {garaGiorno.palestra}
+                              {evidenziaPalestraOrario && (
+                                <span className="ml-1.5 rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                  Stessa ora/palestra
+                                </span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2">
+                              {garaGiorno.casa ? 'Casa' : 'Trasferta'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Azioni popup */}
+            <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                disabled={salvataggioInCorso}
+                onClick={() => setBozzaValidazione(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Annulla / Modifica campi
+              </button>
+              <button
+                type="button"
+                disabled={salvataggioInCorso}
+                onClick={() => void confermaESalvaPartita()}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+                  bozzaValidazione.segnalazioni.length > 0
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
+              >
+                {salvataggioInCorso
+                  ? 'Salvataggio in corso...'
+                  : bozzaValidazione.segnalazioni.length > 0
+                  ? 'Conferma e salva comunque'
+                  : idInModifica
+                  ? 'Conferma aggiornamento'
+                  : 'Conferma e salva partita'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
