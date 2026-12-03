@@ -1750,7 +1750,7 @@ export default function App() {
             <table className="w-full border-collapse border border-slate-300 text-left text-xs">
               <thead>
                 <tr className="bg-slate-100 text-[11px] font-semibold text-slate-700">
-                  <th className="w-9 border border-slate-300 bg-slate-200/70 px-1.5 py-1 text-center font-mono">
+                  <th className="w-8 border border-slate-300 bg-slate-200/70 px-1 py-1 text-center font-mono">
                     #
                   </th>
                   <th className="border border-slate-300 px-2 py-1 text-center">N°</th>
@@ -1762,7 +1762,9 @@ export default function App() {
                   <th className="border border-slate-300 px-2 py-1">Avversario</th>
                   <th className="border border-slate-300 px-2 py-1 text-center">Campo</th>
                   <th className="border border-slate-300 px-2 py-1">Palestra</th>
-                  <th className="border border-slate-300 px-2 py-1 text-center">Azioni</th>
+                  <th className="sticky right-0 z-10 border border-slate-300 bg-slate-100 px-2 py-1 text-center">
+                    Azioni
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -1789,19 +1791,18 @@ export default function App() {
                     const conflittiRiga =
                       esitoControllo?.dettaglioPerPartita.get(partita.id) ?? [];
                     const haEvidenzaAudit = conflittiRiga.length > 0;
+                    const sfondoRiga = haEvidenzaAudit
+                      ? 'bg-amber-100'
+                      : indiceRiga % 2 === 1
+                      ? 'bg-slate-50'
+                      : 'bg-white';
 
                     return (
                       <tr
                         key={partita.id}
-                        className={`align-middle ${
-                          haEvidenzaAudit
-                            ? 'bg-amber-100/80'
-                            : indiceRiga % 2 === 1
-                            ? 'bg-slate-50/50 hover:bg-sky-50/60'
-                            : 'bg-white hover:bg-sky-50/60'
-                        }`}
+                        className={`align-middle ${sfondoRiga} hover:bg-sky-50/60`}
                       >
-                        <td className="border border-slate-300 bg-slate-100/80 px-1.5 py-1.5 text-center font-mono text-[11px] font-semibold text-slate-500">
+                        <td className="border border-slate-300 bg-slate-100/80 px-1 py-1.5 text-center font-mono text-[11px] font-semibold text-slate-500">
                           {indiceRiga + 1}
                         </td>
                         <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono font-bold text-slate-900">
@@ -1819,10 +1820,10 @@ export default function App() {
                         <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums text-slate-900">
                           {formattaOrario(partita.orario)}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 font-semibold text-slate-900">
+                        <td className="border border-slate-300 px-2 py-1.5 font-semibold text-slate-900">
                           <div>{partita.squadra}</div>
                           {haEvidenzaAudit && (
-                            <div className="mt-1 space-y-0.5 whitespace-normal">
+                            <div className="mt-1 space-y-0.5">
                               {conflittiRiga.map((segItem, idx) => (
                                 <p
                                   key={`${partita.id}-${idx}`}
@@ -1834,7 +1835,7 @@ export default function App() {
                             </div>
                           )}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-slate-800">
+                        <td className="border border-slate-300 px-2 py-1.5 text-slate-800">
                           {partita.avversario}
                         </td>
                         <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center">
@@ -1846,10 +1847,12 @@ export default function App() {
                             {partita.casa}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 font-medium text-slate-900">
+                        <td className="border border-slate-300 px-2 py-1.5 font-medium text-slate-900">
                           {partita.palestra}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-1.5 py-1 text-center">
+                        <td
+                          className={`sticky right-0 z-10 whitespace-nowrap border border-slate-300 px-1.5 py-1 text-center ${sfondoRiga}`}
+                        >
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
