@@ -14,6 +14,7 @@ interface PartitaRecord {
   squadra: string;
   avversario: string;
   data: string;
+  giorno: string;
   orario: string;
   casa: boolean;
   palestraId?: string | null;
@@ -42,6 +43,7 @@ interface BozzaValidazione {
     squadra: string;
     avversario: string | null;
     data: string;
+    giorno: string | null;
     orario: string;
     casa: boolean;
     palestra_id: string;
@@ -51,8 +53,29 @@ interface BozzaValidazione {
   segnalazioni: SegnalazioneGara[];
 }
 
+const GIORNI_SETTIMANA = [
+  'domenica',
+  'lunedi',
+  'martedi',
+  'mercoledi',
+  'giovedi',
+  'venerdi',
+  'sabato',
+];
+
 function normalizzaTesto(valore: string): string {
   return valore.trim().toLowerCase();
+}
+
+function calcolaGiornoSettimana(dataIso: string): string {
+  if (!dataIso) return '';
+  const parti = dataIso.split('-').map((parte) => Number(parte));
+  if (parti.length !== 3) return '';
+  const [anno, mese, giorno] = parti;
+  if (!anno || !mese || !giorno) return '';
+  const dataLocale = new Date(anno, mese - 1, giorno);
+  if (Number.isNaN(dataLocale.getTime())) return '';
+  return GIORNI_SETTIMANA[dataLocale.getDay()] ?? '';
 }
 
 function estraiValoreSingoloCampo(riga: Record<string, unknown>): string {
@@ -187,14 +210,16 @@ export default function App() {
   // Popup di verifica pre-salvataggio
   const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
 
-  // Inserimento rapido nuova palestra, nuovo evento, nuovo avversario
-  const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
-  const [aggiuntaPalestraInCorso, setAggiuntaPalestraInCorso] = useState<boolean>(false);
+  // Inserimento rapido nuova squadra, nuovo evento, nuovo avversario, nuova palestra
+  const [nuovaSquadraNome, setNuovaSquadraNome] = useState<string>('');
+  const [aggiuntaSquadraInCorso, setAggiuntaSquadraInCorso] = useState<boolean>(false);
   const [nuovoEventoValore, setNuovoEventoValore] = useState<string>('');
   const [aggiuntaEventoInCorso, setAggiuntaEventoInCorso] = useState<boolean>(false);
   const [nuovoAvversarioValore, setNuovoAvversarioValore] = useState<string>('');
   const [aggiuntaAvversarioInCorso, setAggiuntaAvversarioInCorso] =
     useState<boolean>(false);
+  const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
+  const [aggiuntaPalestraInCorso, setAggiuntaPalestraInCorso] = useState<boolean>(false);
 
   // Stato del form Nuova Partita / Modifica Partita
   const [idInModifica, setIdInModifica] = useState<string | null>(null);
@@ -203,12 +228,14 @@ export default function App() {
   const [teamIdSelezionato, setTeamIdSelezionato] = useState<string>('');
   const [avversarioSelezionato, setAvversarioSelezionato] = useState<string>('');
   const [dataPartita, setDataPartita] = useState<string>('');
+  const [giornoPartita, setGiornoPartita] = useState<string>('');
   const [orarioPartita, setOrarioPartita] = useState<string>('');
   const [casaTrasferta, setCasaTrasferta] = useState<'Casa' | 'Trasferta'>('Casa');
   const [palestraIdSelezionata, setPalestraIdSelezionata] = useState<string>('');
 
   // Filtri vista
   const [filtroMese, setFiltroMese] = useState<string>('');
+  const [filtroGiorno, setFiltroGiorno] = useState<string>('tutti');
   const [filtroEvento, setFiltroEvento] = useState<string>('tutti');
   const [filtroAvversario, setFiltroAvversario] = useState<string>('tutti');
   const [filtroPalestra, setFiltroPalestra] = useState<string>('tutte');
@@ -301,7 +328,7 @@ export default function App() {
     const { data, error } = await supabase
       .from('partite')
       .select(
-        'id, numero, evento, team_id, squadra, avversario, data, orario, casa, palestra_id, palestra, created_at'
+        'id, numero, evento, team_id, squadra, avversario, data, giorno, orario, casa, palestra_id, palestra, created_at'
       )
       .order('data', { ascending: true })
       .order('orario', { ascending: true });
@@ -312,20 +339,25 @@ export default function App() {
       return;
     }
 
-    const righeMappate: PartitaRecord[] = (data ?? []).map((riga) => ({
-      id: String(riga.id),
-      numero: riga.numero ? String(riga.numero) : '',
-      evento: riga.evento ? String(riga.evento) : '',
-      teamId: riga.team_id ? String(riga.team_id) : null,
-      squadra: String(riga.squadra ?? ''),
-      avversario: riga.avversario ? String(riga.avversario) : '',
-      data: String(riga.data ?? ''),
-      orario: String(riga.orario ?? ''),
-      casa: Boolean(riga.casa),
-      palestraId: riga.palestra_id ? String(riga.palestra_id) : null,
-      palestra: String(riga.palestra ?? ''),
-      createdAt: riga.created_at ? String(riga.created_at) : undefined,
-    }));
+    const righeMappate: PartitaRecord[] = (data ?? []).map((riga) => {
+      const dataValore = String(riga.data ?? '');
+      const giornoSalvato = riga.giorno ? String(riga.giorno).trim() : '';
+      return {
+        id: String(riga.id),
+        numero: riga.numero ? String(riga.numero) : '',
+        evento: riga.evento ? String(riga.evento) : '',
+        teamId: riga.team_id ? String(riga.team_id) : null,
+        squadra: String(riga.squadra ?? ''),
+        avversario: riga.avversario ? String(riga.avversario) : '',
+        data: dataValore,
+        giorno: giornoSalvato || calcolaGiornoSettimana(dataValore),
+        orario: String(riga.orario ?? ''),
+        casa: Boolean(riga.casa),
+        palestraId: riga.palestra_id ? String(riga.palestra_id) : null,
+        palestra: String(riga.palestra ?? ''),
+        createdAt: riga.created_at ? String(riga.created_at) : undefined,
+      };
+    });
 
     setPartite(righeMappate);
     setCaricamento(false);
@@ -338,6 +370,11 @@ export default function App() {
     void caricaPalestre();
     void caricaPartite();
   }, []);
+
+  function gestisciCambioDataPartita(nuovaData: string) {
+    setDataPartita(nuovaData);
+    setGiornoPartita(calcolaGiornoSettimana(nuovaData));
+  }
 
   function eseguiControlloCalendario() {
     const analisi = analizzaConflittiElenco(partite);
@@ -356,6 +393,46 @@ export default function App() {
 
     if (analisi.partiteCoinvolteIds.size === 0) {
       setMostraSoloConflitti(false);
+    }
+  }
+
+  async function gestisciAggiuntaSquadra(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const nomePulito = nuovaSquadraNome.trim();
+    if (!nomePulito) {
+      setErroreMessaggio('Inserisci il nome della squadra.');
+      return;
+    }
+
+    const duplicato = listaSquadre.some(
+      (item) => normalizzaTesto(item.name) === normalizzaTesto(nomePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questa squadra è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaSquadraInCorso(true);
+    const { data, error } = await supabase
+      .from('teams')
+      .insert([{ name: nomePulito }])
+      .select('id, name')
+      .single();
+    setAggiuntaSquadraInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta squadra: ${error.message}`);
+      return;
+    }
+
+    setNuovaSquadraNome('');
+    setAvvisoSuccesso('Squadra aggiunta correttamente.');
+    await caricaSquadre();
+    if (data?.id) {
+      setTeamIdSelezionato(String(data.id));
     }
   }
 
@@ -478,6 +555,7 @@ export default function App() {
     setTeamIdSelezionato('');
     setAvversarioSelezionato('');
     setDataPartita('');
+    setGiornoPartita('');
     setOrarioPartita('');
     setCasaTrasferta('Casa');
     setPalestraIdSelezionata('');
@@ -509,6 +587,7 @@ export default function App() {
     setTeamIdSelezionato(matchSquadraPerId?.id ?? matchSquadraPerNome?.id ?? '');
     setAvversarioSelezionato(partita.avversario);
     setDataPartita(partita.data);
+    setGiornoPartita(partita.giorno || calcolaGiornoSettimana(partita.data));
     setOrarioPartita(formattaOrario(partita.orario));
     setCasaTrasferta(partita.casa ? 'Casa' : 'Trasferta');
     setPalestraIdSelezionata(matchPalestraPerId?.id ?? matchPalestraPerNome?.id ?? '');
@@ -534,6 +613,7 @@ export default function App() {
     const numeroPulito = numeroPartita.trim();
     const eventoPulito = eventoSelezionato.trim();
     const avversarioPulito = avversarioSelezionato.trim();
+    const giornoCalcolato = calcolaGiornoSettimana(dataPartita) || giornoPartita.trim();
     const orarioNuovoPulito = formattaOrario(orarioPartita);
     const altrePartite = partite.filter((item) => item.id !== idInModifica);
     const partiteDelGiorno = altrePartite
@@ -580,6 +660,7 @@ export default function App() {
         squadra: squadraScelta.name,
         avversario: avversarioPulito !== '' ? avversarioPulito : null,
         data: dataPartita,
+        giorno: giornoCalcolato !== '' ? giornoCalcolato : null,
         orario: orarioNuovoPulito,
         casa: casaTrasferta === 'Casa',
         palestra_id: palestraScelta.id,
@@ -713,6 +794,12 @@ export default function App() {
         return false;
       }
       if (
+        filtroGiorno !== 'tutti' &&
+        normalizzaTesto(item.giorno) !== normalizzaTesto(filtroGiorno)
+      ) {
+        return false;
+      }
+      if (
         filtroEvento !== 'tutti' &&
         normalizzaTesto(item.evento) !== normalizzaTesto(filtroEvento)
       ) {
@@ -747,6 +834,7 @@ export default function App() {
     mostraSoloConflitti,
     esitoControllo,
     filtroMese,
+    filtroGiorno,
     filtroEvento,
     filtroAvversario,
     filtroPalestra,
@@ -859,6 +947,7 @@ export default function App() {
                         <p className="font-bold">
                           {gara.numero ? `[N° ${gara.numero}] ` : ''}
                           {gara.evento ? `[${gara.evento}] ` : ''}
+                          {gara.giorno ? `${gara.giorno} ` : ''}
                           {formattaDataItaliana(gara.data)} · {formattaOrario(gara.orario)}{' '}
                           — {gara.squadra}
                           {gara.avversario ? ` vs ${gara.avversario}` : ''} ({gara.palestra})
@@ -1007,8 +1096,26 @@ export default function App() {
                 type="date"
                 required
                 value={dataPartita}
-                onChange={(evento) => setDataPartita(evento.target.value)}
+                onChange={(evento) => gestisciCambioDataPartita(evento.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            {/* Campo Giorno calcolato automaticamente dalla data */}
+            <div className="md:col-span-1">
+              <label
+                htmlFor="inputGiorno"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Giorno
+              </label>
+              <input
+                id="inputGiorno"
+                type="text"
+                readOnly
+                placeholder="—"
+                value={giornoPartita}
+                className="w-full rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-2 text-sm font-medium capitalize text-slate-700 focus:outline-none"
               />
             </div>
 
@@ -1025,16 +1132,16 @@ export default function App() {
                 required
                 value={orarioPartita}
                 onChange={(evento) => setOrarioPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
-            <div className="md:col-span-2">
+            <div className="md:col-span-1">
               <label
                 htmlFor="selectCasaTrasferta"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Casa / Trasferta *
+                Campo *
               </label>
               <select
                 id="selectCasaTrasferta"
@@ -1044,10 +1151,10 @@ export default function App() {
                     evento.target.value === 'Trasferta' ? 'Trasferta' : 'Casa'
                   )
                 }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="Casa">Casa</option>
-                <option value="Trasferta">Trasferta</option>
+                <option value="Trasferta">Trasf.</option>
               </select>
             </div>
 
@@ -1090,15 +1197,44 @@ export default function App() {
             </div>
           </form>
 
-          {/* Aggiunta rapida nuovo evento, nuovo avversario e nuova palestra */}
-          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-3">
+          {/* Aggiunta rapida nuova squadra, nuovo evento, nuovo avversario e nuova palestra */}
+          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+            <form
+              onSubmit={gestisciAggiuntaSquadra}
+              className="flex flex-wrap items-end gap-2"
+            >
+              <div className="min-w-[140px] flex-1">
+                <label
+                  htmlFor="inputNuovaSquadra"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Nuova squadra
+                </label>
+                <input
+                  id="inputNuovaSquadra"
+                  type="text"
+                  placeholder="es. Under 16 F"
+                  value={nuovaSquadraNome}
+                  onChange={(evento) => setNuovaSquadraNome(evento.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={aggiuntaSquadraInCorso}
+                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+              >
+                {aggiuntaSquadraInCorso ? 'Aggiunta...' : 'Aggiungi squadra*'}
+              </button>
+            </form>
+
             <form onSubmit={gestisciAggiuntaEvento} className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[160px] flex-1">
+              <div className="min-w-[140px] flex-1">
                 <label
                   htmlFor="inputNuovoEvento"
                   className="mb-1 block text-xs font-medium text-slate-600"
                 >
-                  Aggiungi nuovo evento
+                  Nuovo evento
                 </label>
                 <input
                   id="inputNuovoEvento"
@@ -1122,12 +1258,12 @@ export default function App() {
               onSubmit={gestisciAggiuntaAvversario}
               className="flex flex-wrap items-end gap-2"
             >
-              <div className="min-w-[160px] flex-1">
+              <div className="min-w-[140px] flex-1">
                 <label
                   htmlFor="inputNuovoAvversario"
                   className="mb-1 block text-xs font-medium text-slate-600"
                 >
-                  Aggiungi nuovo avversario
+                  Nuovo avversario
                 </label>
                 <input
                   id="inputNuovoAvversario"
@@ -1151,12 +1287,12 @@ export default function App() {
               onSubmit={gestisciAggiuntaPalestra}
               className="flex flex-wrap items-end gap-2"
             >
-              <div className="min-w-[160px] flex-1">
+              <div className="min-w-[140px] flex-1">
                 <label
                   htmlFor="inputNuovaPalestra"
                   className="mb-1 block text-xs font-medium text-slate-600"
                 >
-                  Aggiungi nuova palestra
+                  Nuova palestra
                 </label>
                 <input
                   id="inputNuovaPalestra"
@@ -1189,6 +1325,22 @@ export default function App() {
             onChange={(evento) => setFiltroMese(evento.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
           />
+
+          <select
+            aria-label="Filtra per giorno"
+            value={filtroGiorno}
+            onChange={(evento) => setFiltroGiorno(evento.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti i giorni</option>
+            <option value="lunedi">lunedi</option>
+            <option value="martedi">martedi</option>
+            <option value="mercoledi">mercoledi</option>
+            <option value="giovedi">giovedi</option>
+            <option value="venerdi">venerdi</option>
+            <option value="sabato">sabato</option>
+            <option value="domenica">domenica</option>
+          </select>
 
           <select
             aria-label="Filtra per evento"
@@ -1247,6 +1399,7 @@ export default function App() {
           </select>
 
           {(filtroMese ||
+            filtroGiorno !== 'tutti' ||
             filtroEvento !== 'tutti' ||
             filtroAvversario !== 'tutti' ||
             filtroPalestra !== 'tutte' ||
@@ -1256,6 +1409,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setFiltroMese('');
+                setFiltroGiorno('tutti');
                 setFiltroEvento('tutti');
                 setFiltroAvversario('tutti');
                 setFiltroPalestra('tutte');
@@ -1278,6 +1432,7 @@ export default function App() {
                   <th className="px-4 py-3">Numero</th>
                   <th className="px-4 py-3">Evento</th>
                   <th className="px-4 py-3">Data</th>
+                  <th className="px-4 py-3">Giorno</th>
                   <th className="px-4 py-3">Orario</th>
                   <th className="px-4 py-3">Squadra</th>
                   <th className="px-4 py-3">Avversario</th>
@@ -1289,13 +1444,13 @@ export default function App() {
               <tbody className="divide-y divide-slate-100">
                 {caricamento ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={10} className="px-4 py-8 text-center text-slate-500">
                       Caricamento partite in corso...
                     </td>
                   </tr>
                 ) : partiteFiltrate.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={10} className="px-4 py-8 text-center text-slate-500">
                       Nessuna partita trovata per i filtri selezionati.
                     </td>
                   </tr>
@@ -1332,6 +1487,11 @@ export default function App() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
                           {formattaDataItaliana(partita.data)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                          {partita.giorno || (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-slate-700">
                           {formattaOrario(partita.orario)}
@@ -1411,7 +1571,11 @@ export default function App() {
                   id="titoloPopupValidazione"
                   className="text-lg font-bold text-slate-900"
                 >
-                  Verifica giornata del {formattaDataItaliana(bozzaValidazione.payload.data)}
+                  Verifica giornata del{' '}
+                  {bozzaValidazione.payload.giorno
+                    ? `${bozzaValidazione.payload.giorno} `
+                    : ''}
+                  {formattaDataItaliana(bozzaValidazione.payload.data)}
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-600">
                   Gara in {idInModifica ? 'modifica' : 'creazione'}:{' '}
@@ -1483,6 +1647,7 @@ export default function App() {
                       <tr>
                         <th className="px-3 py-2">Numero</th>
                         <th className="px-3 py-2">Evento</th>
+                        <th className="px-3 py-2">Giorno</th>
                         <th className="px-3 py-2">Orario</th>
                         <th className="px-3 py-2">Squadra</th>
                         <th className="px-3 py-2">Avversario</th>
@@ -1522,6 +1687,9 @@ export default function App() {
                             </td>
                             <td className="whitespace-nowrap px-3 py-2 text-indigo-800">
                               {garaGiorno.evento || '—'}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2">
+                              {garaGiorno.giorno || '—'}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2">
                               {formattaOrario(garaGiorno.orario)}
