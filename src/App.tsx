@@ -8,6 +8,7 @@ interface OpzioneEntita {
 
 interface PartitaRecord {
   id: string;
+  numero: string;
   teamId?: string | null;
   squadra: string;
   data: string;
@@ -24,8 +25,16 @@ interface SegnalazioneGara {
   dettaglio: string;
 }
 
+interface EsitoControlloCalendario {
+  eseguitoIl: string;
+  totalePartiteAnalizzate: number;
+  partiteCoinvolteIds: Set<string>;
+  dettaglioPerPartita: Map<string, SegnalazioneGara[]>;
+}
+
 interface BozzaValidazione {
   payload: {
+    numero: string | null;
     team_id: string;
     squadra: string;
     data: string;
@@ -82,6 +91,51 @@ function stessaPalestraConfronto(
   return nomeA !== '' && nomeA === nomeB;
 }
 
+function analizzaConflittiElenco(elencoPartite: PartitaRecord[]): {
+  partiteCoinvolteIds: Set<string>;
+  dettaglioPerPartita: Map<string, SegnalazioneGara[]>;
+} {
+  const partiteCoinvolteIds = new Set<string>();
+  const dettaglioPerPartita = new Map<string, SegnalazioneGara[]>();
+
+  for (let indiceA = 0; indiceA < elencoPartite.length; indiceA += 1) {
+    const garaA = elencoPartite[indiceA];
+    const segnalazioniA: SegnalazioneGara[] = [];
+    const orarioPulitoA = formattaOrario(garaA.orario);
+
+    for (let indiceB = 0; indiceB < elencoPartite.length; indiceB += 1) {
+      if (indiceA === indiceB) continue;
+      const garaB = elencoPartite[indiceB];
+      if (garaA.data !== garaB.data) continue;
+
+      const orarioPulitoB = formattaOrario(garaB.orario);
+
+      if (stessaSquadraConfronto(garaA, garaB)) {
+        segnalazioniA.push({
+          tipo: 'stessaSquadraGiorno',
+          titolo: 'Stessa squadra nello stesso giorno',
+          dettaglio: `${garaA.squadra} ha anche una partita alle ${orarioPulitoB} presso ${garaB.palestra}.`,
+        });
+      }
+
+      if (stessaPalestraConfronto(garaA, garaB) && orarioPulitoA === orarioPulitoB) {
+        segnalazioniA.push({
+          tipo: 'stessaPalestraOrario',
+          titolo: 'Stessa palestra nello stesso orario',
+          dettaglio: `${garaA.palestra} occupata alle ${orarioPulitoB} anche da ${garaB.squadra}.`,
+        });
+      }
+    }
+
+    if (segnalazioniA.length > 0) {
+      partiteCoinvolteIds.add(garaA.id);
+      dettaglioPerPartita.set(garaA.id, segnalazioniA);
+    }
+  }
+
+  return { partiteCoinvolteIds, dettaglioPerPartita };
+}
+
 export default function App() {
   const [listaSquadre, setListaSquadre] = useState<OpzioneEntita[]>([]);
   const [listaPalestre, setListaPalestre] = useState<OpzioneEntita[]>([]);
@@ -90,6 +144,12 @@ export default function App() {
   const [salvataggioInCorso, setSalvataggioInCorso] = useState<boolean>(false);
   const [erroreMessaggio, setErroreMessaggio] = useState<string>('');
   const [avvisoSuccesso, setAvvisoSuccesso] = useState<string>('');
+
+  // Risultato audit "Controlla calendario"
+  const [esitoControllo, setEsitoControllo] = useState<EsitoControlloCalendario | null>(
+    null
+  );
+  const [mostraSoloConflitti, setMostraSoloConflitti] = useState<boolean>(false);
 
   // Popup di verifica pre-salvataggio
   const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
@@ -100,6 +160,7 @@ export default function App() {
 
   // Stato del form Nuova Partita / Modifica Partita
   const [idInModifica, setIdInModifica] = useState<string | null>(null);
+  const [numeroPartita, setNumeroPartita] = useState<string>('');
   const [teamIdSelezionato, setTeamIdSelezionato] = useState<string>('');
   const [dataPartita, setDataPartita] = useState<string>('');
   const [orarioPartita, setOrarioPartita] = useState<string>('');
@@ -145,7 +206,9 @@ export default function App() {
 
     const { data, error } = await supabase
       .from('partite')
-      .select('id, team_id, squadra, data, orario, casa, palestra_id, palestra, created_at')
+      .select(
+        'id, numero, team_id, squadra, data, orario, casa, palestra_id, palestra, created_at'
+      )
       .order('data', { ascending: true })
       .order('orario', { ascending: true });
 
@@ -157,6 +220,7 @@ export default function App() {
 
     const righeMappate: PartitaRecord[] = (data ?? []).map((riga) => ({
       id: String(riga.id),
+      numero: riga.numero ? String(riga.numero) : '',
       teamId: riga.team_id ? String(riga.team_id) : null,
       squadra: String(riga.squadra ?? ''),
       data: String(riga.data ?? ''),
@@ -176,6 +240,26 @@ export default function App() {
     void caricaPalestre();
     void caricaPartite();
   }, []);
+
+  function eseguiControlloCalendario() {
+    const analisi = analizzaConflittiElenco(partite);
+    const oraAttuale = new Date().toLocaleTimeString('it-IT', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+    setEsitoControllo({
+      eseguitoIl: oraAttuale,
+      totalePartiteAnalizzate: partite.length,
+      partiteCoinvolteIds: analisi.partiteCoinvolteIds,
+      dettaglioPerPartita: analisi.dettaglioPerPartita,
+    });
+
+    if (analisi.partiteCoinvolteIds.size === 0) {
+      setMostraSoloConflitti(false);
+    }
+  }
 
   async function gestisciAggiuntaPalestra(evento: React.FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -219,6 +303,7 @@ export default function App() {
 
   function reimpostaForm() {
     setIdInModifica(null);
+    setNumeroPartita('');
     setTeamIdSelezionato('');
     setDataPartita('');
     setOrarioPartita('');
@@ -247,6 +332,7 @@ export default function App() {
       (item) => normalizzaTesto(item.name) === normalizzaTesto(partita.palestra)
     );
 
+    setNumeroPartita(partita.numero);
     setTeamIdSelezionato(matchSquadraPerId?.id ?? matchSquadraPerNome?.id ?? '');
     setDataPartita(partita.data);
     setOrarioPartita(formattaOrario(partita.orario));
@@ -271,8 +357,8 @@ export default function App() {
       return;
     }
 
+    const numeroPulito = numeroPartita.trim();
     const orarioNuovoPulito = formattaOrario(orarioPartita);
-
     const altrePartite = partite.filter((item) => item.id !== idInModifica);
     const partiteDelGiorno = altrePartite
       .filter((item) => item.data === dataPartita)
@@ -312,6 +398,7 @@ export default function App() {
 
     setBozzaValidazione({
       payload: {
+        numero: numeroPulito !== '' ? numeroPulito : null,
         team_id: squadraScelta.id,
         squadra: squadraScelta.name,
         data: dataPartita,
@@ -350,6 +437,7 @@ export default function App() {
       setAvvisoSuccesso('Partita aggiornata correttamente.');
       reimpostaForm();
       await caricaPartite();
+      setEsitoControllo(null);
       return;
     }
 
@@ -364,6 +452,7 @@ export default function App() {
     setAvvisoSuccesso('Nuova partita salvata correttamente.');
     reimpostaForm();
     await caricaPartite();
+    setEsitoControllo(null);
   }
 
   async function gestisciEliminazionePartita(idPartita: string) {
@@ -383,6 +472,7 @@ export default function App() {
 
     setAvvisoSuccesso('Partita eliminata.');
     await caricaPartite();
+    setEsitoControllo(null);
   }
 
   const opzioniPalestreFiltro = useMemo(() => {
@@ -408,6 +498,11 @@ export default function App() {
 
   const partiteFiltrate = useMemo(() => {
     return partite.filter((item) => {
+      if (mostraSoloConflitti && esitoControllo) {
+        if (!esitoControllo.partiteCoinvolteIds.has(item.id)) {
+          return false;
+        }
+      }
       if (filtroMese && !item.data.startsWith(filtroMese)) {
         return false;
       }
@@ -429,19 +524,43 @@ export default function App() {
       }
       return true;
     });
-  }, [partite, filtroMese, filtroPalestra, filtroSquadra, listaSquadre]);
+  }, [
+    partite,
+    mostraSoloConflitti,
+    esitoControllo,
+    filtroMese,
+    filtroPalestra,
+    filtroSquadra,
+    listaSquadre,
+  ]);
+
+  const righeRiepilogoAudit = useMemo(() => {
+    if (!esitoControllo) return [];
+    return partite.filter((gara) => esitoControllo.partiteCoinvolteIds.has(gara.id));
+  }, [esitoControllo, partite]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <div className="mx-auto max-w-6xl px-4 py-8">
         {/* Intestazione */}
-        <header className="mb-8 border-b border-slate-200 pb-4">
-          <h1 className="text-3xl font-bold tracking-tight text-blue-700">
-            Calendario Bollate 2026/27
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Gestione partite, palestre, filtri temporali e concomitanze
-          </p>
+        <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight text-blue-700">
+              Calendario Bollate 2026/27
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Gestione partite, palestre, filtri temporali e concomitanze
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={eseguiControlloCalendario}
+            disabled={caricamento || partite.length === 0}
+            className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+          >
+            Controlla calendario
+          </button>
         </header>
 
         {/* Messaggi di stato / errore */}
@@ -455,6 +574,94 @@ export default function App() {
           <div className="mb-6 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             {avvisoSuccesso}
           </div>
+        )}
+
+        {/* Risultato audit "Controlla calendario" */}
+        {esitoControllo && (
+          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Esito Controllo Calendario ({esitoControllo.eseguitoIl})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Analizzate <strong>{esitoControllo.totalePartiteAnalizzate}</strong>{' '}
+                  partite · Partite con segnalazioni:{' '}
+                  <strong>{esitoControllo.partiteCoinvolteIds.size}</strong>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {esitoControllo.partiteCoinvolteIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMostraSoloConflitti((prev) => !prev)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                      mostraSoloConflitti
+                        ? 'border-amber-600 bg-amber-100 text-amber-950'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {mostraSoloConflitti
+                      ? 'Mostra tutte le partite'
+                      : 'Filtra solo partite in conflitto'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEsitoControllo(null);
+                    setMostraSoloConflitti(false);
+                  }}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  Chiudi report
+                </button>
+              </div>
+            </div>
+
+            {righeRiepilogoAudit.length === 0 ? (
+              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+                Nessuna concomitanza di squadra nello stesso giorno o sovrapposizione di
+                palestra nello stesso orario rilevata nel calendario.
+              </div>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {righeRiepilogoAudit.map((gara) => {
+                  const elencoSegnalazioni =
+                    esitoControllo.dettaglioPerPartita.get(gara.id) ?? [];
+                  return (
+                    <div
+                      key={gara.id}
+                      className="rounded-lg border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-950"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold">
+                          {gara.numero ? `[N° ${gara.numero}] ` : ''}
+                          {formattaDataItaliana(gara.data)} · {formattaOrario(gara.orario)}{' '}
+                          — {gara.squadra} ({gara.palestra})
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => avviaModificaPartita(gara)}
+                          className="rounded border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                        >
+                          Modifica gara
+                        </button>
+                      </div>
+                      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-amber-900">
+                        {elencoSegnalazioni.map((seg, idx) => (
+                          <li key={`${gara.id}-${idx}`}>
+                            <strong>{seg.titolo}:</strong> {seg.dettaglio}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         )}
 
         {/* Form Nuova / Modifica Partita */}
@@ -478,6 +685,24 @@ export default function App() {
             onSubmit={preparaPopupValidazione}
             className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end"
           >
+            {/* Campo Numero gara */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="inputNumeroPartita"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Numero
+              </label>
+              <input
+                id="inputNumeroPartita"
+                type="text"
+                placeholder="es. 101"
+                value={numeroPartita}
+                onChange={(evento) => setNumeroPartita(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
             {/* Menu a tendina Squadra collegato alla tabella teams */}
             <div className="md:col-span-2">
               <label
@@ -519,12 +744,12 @@ export default function App() {
               />
             </div>
 
-            <div className="md:col-span-2">
+            <div className="md:col-span-1">
               <label
                 htmlFor="inputOrario"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Orario *
+                Ora *
               </label>
               <input
                 id="inputOrario"
@@ -532,16 +757,16 @@ export default function App() {
                 required
                 value={orarioPartita}
                 onChange={(evento) => setOrarioPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
-            <div className="md:col-span-2">
+            <div className="md:col-span-1">
               <label
                 htmlFor="selectCasaTrasferta"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Casa / Trasferta *
+                Campo *
               </label>
               <select
                 id="selectCasaTrasferta"
@@ -551,10 +776,10 @@ export default function App() {
                     evento.target.value === 'Trasferta' ? 'Trasferta' : 'Casa'
                   )
                 }
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="Casa">Casa</option>
-                <option value="Trasferta">Trasferta</option>
+                <option value="Trasferta">Trasf.</option>
               </select>
             </div>
 
@@ -668,13 +893,17 @@ export default function App() {
             ))}
           </select>
 
-          {(filtroMese || filtroPalestra !== 'tutte' || filtroSquadra !== 'tutte') && (
+          {(filtroMese ||
+            filtroPalestra !== 'tutte' ||
+            filtroSquadra !== 'tutte' ||
+            mostraSoloConflitti) && (
             <button
               type="button"
               onClick={() => {
                 setFiltroMese('');
                 setFiltroPalestra('tutte');
                 setFiltroSquadra('tutte');
+                setMostraSoloConflitti(false);
               }}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
@@ -689,6 +918,7 @@ export default function App() {
             <table className="min-w-full border-collapse text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
+                  <th className="px-4 py-3">Numero</th>
                   <th className="px-4 py-3">Data</th>
                   <th className="px-4 py-3">Orario</th>
                   <th className="px-4 py-3">Squadra</th>
@@ -700,60 +930,92 @@ export default function App() {
               <tbody className="divide-y divide-slate-100">
                 {caricamento ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                       Caricamento partite in corso...
                     </td>
                   </tr>
                 ) : partiteFiltrate.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                       Nessuna partita trovata per i filtri selezionati.
                     </td>
                   </tr>
                 ) : (
-                  partiteFiltrate.map((partita) => (
-                    <tr key={partita.id} className="hover:bg-slate-50">
-                      <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
-                        {formattaDataItaliana(partita.data)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">
-                        {formattaOrario(partita.orario)}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        {partita.squadra}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                            partita.casa
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {partita.casa ? 'Casa' : 'Trasferta'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">{partita.palestra}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => avviaModificaPartita(partita)}
-                            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  partiteFiltrate.map((partita) => {
+                    const conflittiRiga =
+                      esitoControllo?.dettaglioPerPartita.get(partita.id) ?? [];
+                    const haEvidenzaAudit = conflittiRiga.length > 0;
+
+                    return (
+                      <tr
+                        key={partita.id}
+                        className={
+                          haEvidenzaAudit ? 'bg-amber-50/80' : 'hover:bg-slate-50'
+                        }
+                      >
+                        <td className="whitespace-nowrap px-4 py-3">
+                          {partita.numero ? (
+                            <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold tracking-wide text-blue-800">
+                              #{partita.numero}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
+                          {formattaDataItaliana(partita.data)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                          {formattaOrario(partita.orario)}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          <div>{partita.squadra}</div>
+                          {haEvidenzaAudit && (
+                            <div className="mt-1 space-y-1">
+                              {conflittiRiga.map((segItem, idx) => (
+                                <p
+                                  key={`${partita.id}-${idx}`}
+                                  className="text-xs font-normal text-amber-900"
+                                >
+                                  <strong>{segItem.titolo}:</strong> {segItem.dettaglio}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              partita.casa
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
                           >
-                            Modifica
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void gestisciEliminazionePartita(partita.id)}
-                            className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                          >
-                            Elimina
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            {partita.casa ? 'Casa' : 'Trasferta'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{partita.palestra}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          <div className="inline-flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => avviaModificaPartita(partita)}
+                              className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                            >
+                              Modifica
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void gestisciEliminazionePartita(partita.id)}
+                              className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                            >
+                              Elimina
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -780,6 +1042,11 @@ export default function App() {
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-600">
                   Gara in {idInModifica ? 'modifica' : 'creazione'}:{' '}
+                  {bozzaValidazione.payload.numero && (
+                    <span className="mr-1.5 inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-bold text-blue-900">
+                      #{bozzaValidazione.payload.numero}
+                    </span>
+                  )}
                   <strong>{bozzaValidazione.payload.squadra}</strong> ·{' '}
                   <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
                   <strong>{bozzaValidazione.payload.palestra}</strong> (
@@ -795,7 +1062,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Segnalazioni di sovrapposizione / concomitanza */}
             {bozzaValidazione.segnalazioni.length > 0 ? (
               <div className="mb-5 space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4">
                 <p className="text-sm font-semibold text-amber-950">
@@ -819,7 +1085,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Elenco partite del giorno */}
             <div className="mb-6">
               <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 Partite già presenti il {formattaDataItaliana(bozzaValidazione.payload.data)} (
@@ -835,6 +1100,7 @@ export default function App() {
                   <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
                     <thead className="bg-slate-50 font-semibold text-slate-600">
                       <tr>
+                        <th className="px-3 py-2">Numero</th>
                         <th className="px-3 py-2">Orario</th>
                         <th className="px-3 py-2">Squadra</th>
                         <th className="px-3 py-2">Palestra</th>
@@ -868,6 +1134,9 @@ export default function App() {
                             key={garaGiorno.id}
                             className={haEvidenza ? 'bg-amber-50 font-medium' : ''}
                           >
+                            <td className="whitespace-nowrap px-3 py-2 font-bold text-blue-800">
+                              {garaGiorno.numero ? `#${garaGiorno.numero}` : '—'}
+                            </td>
                             <td className="whitespace-nowrap px-3 py-2">
                               {formattaOrario(garaGiorno.orario)}
                             </td>
@@ -899,7 +1168,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Azioni popup */}
             <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-4">
               <button
                 type="button"
