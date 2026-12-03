@@ -63,6 +63,11 @@ interface BozzaValidazione {
   segnalazioni: SegnalazioneGara[];
 }
 
+interface InfoPopupPalestra {
+  nomePalestra: string;
+  dettaglio: PalestraDettaglio | null;
+}
+
 const GIORNI_SETTIMANA = [
   'domenica',
   'lunedi',
@@ -189,9 +194,9 @@ function formattaIndirizzoPalestra(palestra?: PalestraDettaglio | null): string 
 }
 
 function badgeCampoClasse(campo: TipoCampoGara): string {
-  if (campo === 'Casa') return 'bg-blue-100 text-blue-800';
-  if (campo === 'Trasferta') return 'bg-slate-100 text-slate-700';
-  return 'bg-amber-100 text-amber-800';
+  if (campo === 'Casa') return 'bg-emerald-50 text-emerald-900 border border-emerald-200';
+  if (campo === 'Trasferta') return 'bg-sky-50 text-sky-900 border border-sky-200';
+  return 'bg-amber-50 text-amber-900 border border-amber-200';
 }
 
 function estraiValoreSingoloCampo(riga: Record<string, unknown>): string {
@@ -304,6 +309,9 @@ export default function App() {
   const [salvataggioInCorso, setSalvataggioInCorso] = useState<boolean>(false);
   const [erroreMessaggio, setErroreMessaggio] = useState<string>('');
   const [avvisoSuccesso, setAvvisoSuccesso] = useState<string>('');
+
+  // Popup indirizzo palestra dalla riga della tabella
+  const [popupPalestra, setPopupPalestra] = useState<InfoPopupPalestra | null>(null);
 
   // Risultato audit "Controlla calendario"
   const [esitoControllo, setEsitoControllo] = useState<EsitoControlloCalendario | null>(
@@ -527,6 +535,14 @@ export default function App() {
       return mappaPalestrePerNome.get(normalizzaTesto(nomePalestra)) ?? null;
     }
     return null;
+  }
+
+  function apriPopupIndirizzoPalestra(partita: PartitaRecord) {
+    const dettaglio = trovaDettaglioPalestra(partita.palestraId, partita.palestra);
+    setPopupPalestra({
+      nomePalestra: dettaglio?.name || partita.palestra || 'Palestra',
+      dettaglio,
+    });
   }
 
   function gestisciCambioDataPartita(valoreInput: string) {
@@ -1038,16 +1054,16 @@ export default function App() {
   }, [esitoControllo, partite]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+    <div className="min-h-screen bg-slate-100 text-slate-900">
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
         {/* Intestazione */}
-        <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-slate-300 pb-4">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-blue-700">
-              Calendario Bollate 2026/27
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              Calendario Bollate 2026/27 — Foglio Partite
             </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Gestione partite, palestre, filtri temporali e concomitanze
+            <p className="mt-0.5 text-xs text-slate-600">
+              Visualizzazione a griglia stile foglio di calcolo, filtri e controllo concomitanze
             </p>
           </div>
 
@@ -1055,7 +1071,7 @@ export default function App() {
             type="button"
             onClick={eseguiControlloCalendario}
             disabled={caricamento || partite.length === 0}
-            className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+            className="rounded border border-amber-700 bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
           >
             Controlla calendario
           </button>
@@ -1063,23 +1079,23 @@ export default function App() {
 
         {/* Messaggi di stato / errore */}
         {erroreMessaggio && (
-          <div className="mb-6 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <div className="mb-5 rounded border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-900">
             {erroreMessaggio}
           </div>
         )}
 
         {avvisoSuccesso && (
-          <div className="mb-6 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <div className="mb-5 rounded border border-emerald-400 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
             {avvisoSuccesso}
           </div>
         )}
 
         {/* Risultato audit "Controlla calendario" */}
         {esitoControllo && (
-          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <section className="mb-5 rounded border border-slate-300 bg-white p-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
               <div>
-                <h2 className="text-base font-bold text-slate-900">
+                <h2 className="text-sm font-bold text-slate-900">
                   Esito Controllo Calendario ({esitoControllo.eseguitoIl})
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600">
@@ -1094,9 +1110,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMostraSoloConflitti((prev) => !prev)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    className={`rounded border px-3 py-1 text-xs font-semibold ${
                       mostraSoloConflitti
-                        ? 'border-amber-600 bg-amber-100 text-amber-950'
+                        ? 'border-amber-700 bg-amber-100 text-amber-950'
                         : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -1111,7 +1127,7 @@ export default function App() {
                     setEsitoControllo(null);
                     setMostraSoloConflitti(false);
                   }}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                  className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
                 >
                   Chiudi report
                 </button>
@@ -1119,19 +1135,19 @@ export default function App() {
             </div>
 
             {righeRiepilogoAudit.length === 0 ? (
-              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+              <div className="mt-3 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
                 Nessuna concomitanza di squadra nello stesso giorno o sovrapposizione di
                 palestra nello stesso orario rilevata nel calendario.
               </div>
             ) : (
-              <div className="mt-4 space-y-2.5">
+              <div className="mt-3 space-y-2">
                 {righeRiepilogoAudit.map((gara) => {
                   const elencoSegnalazioni =
                     esitoControllo.dettaglioPerPartita.get(gara.id) ?? [];
                   return (
                     <div
                       key={gara.id}
-                      className="rounded-lg border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-950"
+                      className="rounded border border-amber-300 bg-amber-50/90 p-2.5 text-xs text-amber-950"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="font-bold">
@@ -1144,12 +1160,12 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => avviaModificaPartita(gara)}
-                          className="rounded border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                          className="rounded border border-amber-400 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
                         >
                           Modifica gara
                         </button>
                       </div>
-                      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-amber-900">
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-amber-900">
                         {elencoSegnalazioni.map((seg, idx) => (
                           <li key={`${gara.id}-${idx}`}>
                             <strong>{seg.titolo}:</strong> {seg.dettaglio}
@@ -1165,16 +1181,16 @@ export default function App() {
         )}
 
         {/* Form Nuova / Modifica Partita */}
-        <section className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-slate-800">
+        <section className="mb-5 rounded border border-slate-300 bg-white p-5 shadow-xs">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-800">
               {idInModifica ? '+ Modifica Partita' : '+ Nuova Partita'}
             </h2>
             {idInModifica && (
               <button
                 type="button"
                 onClick={reimpostaForm}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 Annulla modifica
               </button>
@@ -1199,7 +1215,7 @@ export default function App() {
                 placeholder="101"
                 value={numeroPartita}
                 onChange={(evento) => setNumeroPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1215,7 +1231,7 @@ export default function App() {
                 id="selectEvento"
                 value={eventoSelezionato}
                 onChange={(evento) => setEventoSelezionato(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Seleziona evento</option>
                 {listaEventi.map((eventoItem) => (
@@ -1239,7 +1255,7 @@ export default function App() {
                 required
                 value={teamIdSelezionato}
                 onChange={(evento) => setTeamIdSelezionato(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Seleziona squadra</option>
                 {listaSquadre.map((squadraItem) => (
@@ -1262,7 +1278,7 @@ export default function App() {
                 id="selectAvversario"
                 value={avversarioSelezionato}
                 onChange={(evento) => setAvversarioSelezionato(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Seleziona avversario</option>
                 {listaAvversari.map((avversarioItem) => (
@@ -1290,7 +1306,7 @@ export default function App() {
                 placeholder="gg/mm/aaaa"
                 value={dataPartita}
                 onChange={(evento) => gestisciCambioDataPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1308,7 +1324,7 @@ export default function App() {
                 readOnly
                 placeholder="—"
                 value={giornoPartita}
-                className="w-full rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-2 text-sm font-medium capitalize text-slate-700 focus:outline-none"
+                className="w-full rounded border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-medium capitalize text-slate-700 focus:outline-none"
               />
             </div>
 
@@ -1329,7 +1345,7 @@ export default function App() {
                 placeholder="hh:mm"
                 value={orarioPartita}
                 onChange={(evento) => gestisciCambioOrarioPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1346,7 +1362,7 @@ export default function App() {
                 onChange={(evento) =>
                   setCasaTrasferta(normalizzaCampoGara(evento.target.value))
                 }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="N/A">N/A</option>
                 <option value="Casa">Casa</option>
@@ -1367,7 +1383,7 @@ export default function App() {
                 required
                 value={palestraIdSelezionata}
                 onChange={(evento) => setPalestraIdSelezionata(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Seleziona palestra</option>
                 {listaPalestre.map((palestraItem) => (
@@ -1380,7 +1396,7 @@ export default function App() {
 
             {/* Dati portati dietro automaticamente dalla palestra selezionata */}
             <div className="md:col-span-8">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <div className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
                 {palestraCorrente ? (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span>
@@ -1405,7 +1421,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={salvataggioInCorso}
-                className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 sm:w-auto"
+                className="w-full rounded border border-blue-700 bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 sm:w-auto"
               >
                 {salvataggioInCorso
                   ? 'Salvataggio...'
@@ -1417,7 +1433,7 @@ export default function App() {
           </form>
 
           {/* Aggiunta rapida nuova squadra, nuovo evento, nuovo avversario */}
-          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-200 pt-3.5 md:grid-cols-3">
             <form
               onSubmit={gestisciAggiuntaSquadra}
               className="flex min-w-0 items-end gap-2"
@@ -1435,13 +1451,13 @@ export default function App() {
                   placeholder="es. Under 16 F"
                   value={nuovaSquadraNome}
                   onChange={(evento) => setNuovaSquadraNome(evento.target.value)}
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={aggiuntaSquadraInCorso}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaSquadraInCorso ? 'Aggiunta...' : 'Aggiungi squadra*'}
               </button>
@@ -1464,13 +1480,13 @@ export default function App() {
                   placeholder="es. 1DM / U16F"
                   value={nuovoEventoValore}
                   onChange={(evento) => setNuovoEventoValore(evento.target.value)}
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={aggiuntaEventoInCorso}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaEventoInCorso ? 'Aggiunta...' : '+ Evento'}
               </button>
@@ -1493,13 +1509,13 @@ export default function App() {
                   placeholder="es. Volley Milano"
                   value={nuovoAvversarioValore}
                   onChange={(evento) => setNuovoAvversarioValore(evento.target.value)}
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={aggiuntaAvversarioInCorso}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaAvversarioInCorso ? 'Aggiunta...' : '+ Avversario'}
               </button>
@@ -1509,7 +1525,7 @@ export default function App() {
           {/* Inserimento nuova palestra su 4 campi: nome, indirizzo, comune, provincia */}
           <form
             onSubmit={gestisciAggiuntaPalestra}
-            className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
+            className="mt-3.5 grid grid-cols-1 gap-3 border-t border-slate-200 pt-3.5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
           >
             <div className="lg:col-span-3">
               <label
@@ -1524,7 +1540,7 @@ export default function App() {
                 placeholder="es. PalaBollate"
                 value={nuovaPalestraNome}
                 onChange={(evento) => setNuovaPalestraNome(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1541,7 +1557,7 @@ export default function App() {
                 placeholder="es. Via Repubblica 12"
                 value={nuovaPalestraIndirizzo}
                 onChange={(evento) => setNuovaPalestraIndirizzo(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1558,7 +1574,7 @@ export default function App() {
                 placeholder="es. Bollate"
                 value={nuovaPalestraComune}
                 onChange={(evento) => setNuovaPalestraComune(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1576,7 +1592,7 @@ export default function App() {
                 placeholder="MI"
                 value={nuovaPalestraProvincia}
                 onChange={(evento) => setNuovaPalestraProvincia(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1584,7 +1600,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={aggiuntaPalestraInCorso}
-                className="w-full shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                className="w-full shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
                 {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Palestra'}
               </button>
@@ -1593,22 +1609,24 @@ export default function App() {
         </section>
 
         {/* Barra Filtri */}
-        <section className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
-          <span className="text-sm font-medium text-slate-700">Filtra vista:</span>
+        <section className="mb-5 flex flex-wrap items-center gap-2.5 rounded border border-slate-300 bg-white px-4 py-3 shadow-xs">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+            Filtra vista:
+          </span>
 
           <input
             type="month"
             aria-label="Filtra per mese"
             value={filtroMese}
             onChange={(evento) => setFiltroMese(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           />
 
           <select
             aria-label="Filtra per giorno"
             value={filtroGiorno}
             onChange={(evento) => setFiltroGiorno(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutti">Tutti i giorni</option>
             <option value="lunedi">lunedi</option>
@@ -1624,7 +1642,7 @@ export default function App() {
             aria-label="Filtra per evento"
             value={filtroEvento}
             onChange={(evento) => setFiltroEvento(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutti">Tutti gli eventi</option>
             {opzioniEventiFiltro.map((eventoItem) => (
@@ -1638,7 +1656,7 @@ export default function App() {
             aria-label="Filtra per avversario"
             value={filtroAvversario}
             onChange={(evento) => setFiltroAvversario(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutti">Tutti gli avversari</option>
             {opzioniAvversariFiltro.map((avversarioItem) => (
@@ -1652,7 +1670,7 @@ export default function App() {
             aria-label="Filtra per palestra"
             value={filtroPalestra}
             onChange={(evento) => setFiltroPalestra(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutte">Tutte le palestre</option>
             {opzioniPalestreFiltro.map((palestraItem) => (
@@ -1666,7 +1684,7 @@ export default function App() {
             aria-label="Filtra per squadra"
             value={filtroSquadra}
             onChange={(evento) => setFiltroSquadra(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutte">Tutte le squadre</option>
             {listaSquadre.map((squadraItem) => (
@@ -1680,7 +1698,7 @@ export default function App() {
             aria-label="Filtra per campo"
             value={filtroCampo}
             onChange={(evento) => setFiltroCampo(evento.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="tutti">Tutti i campi (Casa/Trasferta/N/A)</option>
             <option value="N/A">N/A</option>
@@ -1708,103 +1726,121 @@ export default function App() {
                 setFiltroCampo('tutti');
                 setMostraSoloConflitti(false);
               }}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               Azzera filtri
             </button>
           )}
         </section>
 
-        {/* Tabella Partite */}
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        {/* Tabella stile Foglio Excel */}
+        <section className="overflow-hidden rounded border border-slate-400 bg-white shadow-xs">
+          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-200/80 px-3 py-1.5 text-[11px] font-medium text-slate-700">
+            <span>Foglio 1 · Partite ({partiteFiltrate.length} righe)</span>
+            <span>Formato griglia celle</span>
+          </div>
+
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13px]">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="whitespace-nowrap px-3 py-3">N°</th>
-                  <th className="whitespace-nowrap px-3 py-3">Evento</th>
-                  <th className="whitespace-nowrap px-3 py-3">Data</th>
-                  <th className="whitespace-nowrap px-3 py-3">Giorno</th>
-                  <th className="whitespace-nowrap px-3 py-3">Ora</th>
-                  <th className="whitespace-nowrap px-3 py-3">Squadra</th>
-                  <th className="min-w-[160px] px-3 py-3">Avversario</th>
-                  <th className="whitespace-nowrap px-3 py-3">Campo</th>
-                  <th className="min-w-[200px] px-3 py-3">Palestra</th>
-                  <th className="whitespace-nowrap px-3 py-3 text-right">Azioni</th>
+            <table className="w-full border-collapse border border-slate-300 text-left text-xs">
+              <thead>
+                <tr className="bg-slate-100 text-[11px] font-semibold text-slate-600">
+                  <th className="w-10 border border-slate-300 bg-slate-200/70 px-2 py-1 text-center font-mono">
+                    #
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
+                    A · N°
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
+                    B · Evento
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
+                    C · Data
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
+                    D · Giorno
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
+                    E · Ora
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
+                    F · Squadra
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
+                    G · Avversario
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
+                    H · Campo
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
+                    I · Palestra
+                  </th>
+                  <th className="border border-slate-300 px-2.5 py-1 text-right font-mono">
+                    J · Azioni
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {caricamento ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-8 text-center text-slate-500">
+                    <td
+                      colSpan={11}
+                      className="border border-slate-300 px-4 py-8 text-center text-slate-500"
+                    >
                       Caricamento partite in corso...
                     </td>
                   </tr>
                 ) : partiteFiltrate.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-8 text-center text-slate-500">
+                    <td
+                      colSpan={11}
+                      className="border border-slate-300 px-4 py-8 text-center text-slate-500"
+                    >
                       Nessuna partita trovata per i filtri selezionati.
                     </td>
                   </tr>
                 ) : (
-                  partiteFiltrate.map((partita) => {
+                  partiteFiltrate.map((partita, indiceRiga) => {
                     const conflittiRiga =
                       esitoControllo?.dettaglioPerPartita.get(partita.id) ?? [];
                     const haEvidenzaAudit = conflittiRiga.length > 0;
-                    const dettaglioPalestraRiga = trovaDettaglioPalestra(
-                      partita.palestraId,
-                      partita.palestra
-                    );
-                    const infoIndirizzoRiga = formattaIndirizzoPalestra(dettaglioPalestraRiga);
 
                     return (
                       <tr
                         key={partita.id}
                         className={`align-middle ${
-                          haEvidenzaAudit ? 'bg-amber-50/80' : 'hover:bg-slate-50/80'
+                          haEvidenzaAudit
+                            ? 'bg-amber-100/80'
+                            : indiceRiga % 2 === 1
+                            ? 'bg-slate-50/50 hover:bg-sky-50/60'
+                            : 'bg-white hover:bg-sky-50/60'
                         }`}
                       >
-                        <td className="whitespace-nowrap px-3 py-2.5">
-                          {partita.numero ? (
-                            <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-800">
-                              #{partita.numero}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                        <td className="border border-slate-300 bg-slate-100/80 px-2 py-1.5 text-center font-mono text-[11px] font-semibold text-slate-500">
+                          {indiceRiga + 1}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5">
-                          {partita.evento ? (
-                            <span className="inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-800">
-                              {partita.evento}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center font-mono font-bold text-slate-900">
+                          {partita.numero || ''}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 font-medium text-slate-800">
-                          {normalizzaDataGgMmAaaa(partita.data) || (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-slate-800">
+                          {partita.evento || ''}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
-                          {partita.giorno || (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center font-mono text-slate-900">
+                          {normalizzaDataGgMmAaaa(partita.data)}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-700">
-                          {formattaOrario(partita.orario) || (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 capitalize text-slate-800">
+                          {partita.giorno}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-slate-900">
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center font-mono tabular-nums text-slate-900">
+                          {formattaOrario(partita.orario)}
+                        </td>
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900">
                           <div>{partita.squadra}</div>
                           {haEvidenzaAudit && (
-                            <div className="mt-1 space-y-1 whitespace-normal">
+                            <div className="mt-1 space-y-0.5 whitespace-normal">
                               {conflittiRiga.map((segItem, idx) => (
                                 <p
                                   key={`${partita.id}-${idx}`}
-                                  className="text-xs font-normal text-amber-900"
+                                  className="text-[11px] font-normal text-amber-950"
                                 >
                                   <strong>{segItem.titolo}:</strong> {segItem.dettaglio}
                                 </p>
@@ -1812,41 +1848,41 @@ export default function App() {
                             </div>
                           )}
                         </td>
-                        <td className="max-w-[220px] px-3 py-2.5 leading-snug text-slate-800">
-                          {partita.avversario || (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-slate-800">
+                          {partita.avversario}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5">
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center">
                           <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${badgeCampoClasse(
+                            className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${badgeCampoClasse(
                               partita.casa
                             )}`}
                           >
                             {partita.casa}
                           </span>
                         </td>
-                        <td className="max-w-[260px] px-3 py-2.5 leading-snug text-slate-700">
-                          <div className="font-medium text-slate-900">{partita.palestra}</div>
-                          {infoIndirizzoRiga && (
-                            <div className="mt-0.5 text-[11px] text-slate-500">
-                              {infoIndirizzoRiga}
-                            </div>
-                          )}
+                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 font-medium text-slate-900">
+                          {partita.palestra}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => apriPopupIndirizzoPalestra(partita)}
+                              className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-900 hover:bg-sky-100"
+                            >
+                              Indirizzo
+                            </button>
                             <button
                               type="button"
                               onClick={() => avviaModificaPartita(partita)}
-                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
                             >
                               Modifica
                             </button>
                             <button
                               type="button"
                               onClick={() => void gestisciEliminazionePartita(partita.id)}
-                              className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                              className="rounded border border-red-300 bg-white px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-50"
                             >
                               Elimina
                             </button>
@@ -1862,6 +1898,68 @@ export default function App() {
         </section>
       </div>
 
+      {/* Popup indirizzo palestra */}
+      {popupPalestra && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titoloPopupPalestra"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-md rounded border border-slate-300 bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-3 border-b border-slate-200 pb-2.5">
+              <div>
+                <h3
+                  id="titoloPopupPalestra"
+                  className="text-base font-bold text-slate-900"
+                >
+                  {popupPalestra.nomePalestra}
+                </h3>
+                <p className="text-xs text-slate-500">Dettaglio indirizzo palestra</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPopupPalestra(null)}
+                className="rounded border border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Chiudi
+              </button>
+            </div>
+
+            {popupPalestra.dettaglio ? (
+              <div className="space-y-2 text-xs text-slate-800">
+                <div>
+                  <span className="font-semibold text-slate-600">Indirizzo: </span>
+                  <span>{popupPalestra.dettaglio.indirizzo || '—'}</span>
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-600">Comune: </span>
+                  <span>{popupPalestra.dettaglio.comune || '—'}</span>
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-600">Provincia: </span>
+                  <span>{popupPalestra.dettaglio.provincia || '—'}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-600">
+                Nessun dettaglio di indirizzo trovato per questa palestra.
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setPopupPalestra(null)}
+                className="rounded border border-blue-700 bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Popup di verifica pre-validazione */}
       {bozzaValidazione && (
         <div
@@ -1870,12 +1968,12 @@ export default function App() {
           aria-labelledby="titoloPopupValidazione"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
         >
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded border border-slate-300 bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
               <div>
                 <h3
                   id="titoloPopupValidazione"
-                  className="text-lg font-bold text-slate-900"
+                  className="text-base font-bold text-slate-900"
                 >
                   Verifica giornata del{' '}
                   {bozzaValidazione.payload.giorno
@@ -1913,22 +2011,22 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setBozzaValidazione(null)}
-                className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
               >
                 Chiudi
               </button>
             </div>
 
             {bozzaValidazione.segnalazioni.length > 0 ? (
-              <div className="mb-5 space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4">
-                <p className="text-sm font-semibold text-amber-950">
+              <div className="mb-5 space-y-2 rounded border border-amber-300 bg-amber-50 p-4">
+                <p className="text-xs font-semibold text-amber-950">
                   Attenzione: rilevate {bozzaValidazione.segnalazioni.length} segnalazioni su
                   questa gara:
                 </p>
                 {bozzaValidazione.segnalazioni.map((segItem, indice) => (
                   <div
                     key={`${segItem.tipo}-${indice}`}
-                    className="rounded-md border border-amber-200 bg-white/90 px-3 py-2 text-xs text-amber-950"
+                    className="rounded border border-amber-200 bg-white/90 px-3 py-2 text-xs text-amber-950"
                   >
                     <p className="font-semibold">{segItem.titolo}</p>
                     <p className="mt-0.5 text-amber-900">{segItem.dettaglio}</p>
@@ -1936,7 +2034,7 @@ export default function App() {
                 ))}
               </div>
             ) : (
-              <div className="mb-5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+              <div className="mb-5 rounded border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
                 Nessuna sovrapposizione di palestra o concomitanza di squadra rilevata in
                 questa giornata.
               </div>
@@ -1949,25 +2047,25 @@ export default function App() {
               </h4>
 
               {bozzaValidazione.partiteDelGiorno.length === 0 ? (
-                <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                <p className="rounded border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
                   Non ci sono altre partite registrate in questa data.
                 </p>
               ) : (
-                <div className="overflow-hidden rounded-lg border border-slate-200">
-                  <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                    <thead className="bg-slate-50 font-semibold text-slate-600">
+                <div className="overflow-hidden rounded border border-slate-300">
+                  <table className="min-w-full border-collapse text-left text-xs">
+                    <thead className="bg-slate-100 font-semibold text-slate-600">
                       <tr>
-                        <th className="px-3 py-2">Numero</th>
-                        <th className="px-3 py-2">Evento</th>
-                        <th className="px-3 py-2">Giorno</th>
-                        <th className="px-3 py-2">Orario</th>
-                        <th className="px-3 py-2">Squadra</th>
-                        <th className="px-3 py-2">Avversario</th>
-                        <th className="px-3 py-2">Palestra</th>
-                        <th className="px-3 py-2">Campo</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Numero</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Evento</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Giorno</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Orario</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Squadra</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Avversario</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Palestra</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Campo</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
+                    <tbody className="bg-white">
                       {bozzaValidazione.partiteDelGiorno.map((garaGiorno) => {
                         const evidenziaSquadra = stessaSquadraConfronto(
                           {
@@ -1998,30 +2096,32 @@ export default function App() {
                         return (
                           <tr
                             key={garaGiorno.id}
-                            className={haEvidenza ? 'bg-amber-50 font-medium' : ''}
+                            className={haEvidenza ? 'bg-amber-100/80 font-medium' : ''}
                           >
-                            <td className="whitespace-nowrap px-3 py-2 font-bold text-blue-800">
-                              {garaGiorno.numero ? `#${garaGiorno.numero}` : '—'}
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5 font-mono font-bold text-slate-900">
+                              {garaGiorno.numero ? `#${garaGiorno.numero}` : ''}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 text-indigo-800">
-                              {garaGiorno.evento || '—'}
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5 text-slate-800">
+                              {garaGiorno.evento || ''}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">
-                              {garaGiorno.giorno || '—'}
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.giorno || ''}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5 font-mono">
                               {formattaOrario(garaGiorno.orario)}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="border border-slate-300 px-3 py-1.5">
                               {garaGiorno.squadra}
                               {evidenziaSquadra && (
-                                <span className="ml-1.5 rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                <span className="ml-1.5 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
                                   Stessa squadra
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-2">{garaGiorno.avversario || '—'}</td>
-                            <td className="px-3 py-2">
+                            <td className="border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.avversario || ''}
+                            </td>
+                            <td className="border border-slate-300 px-3 py-1.5">
                               <div>{garaGiorno.palestra}</div>
                               {luogoGaraPalestra && (
                                 <div className="text-[11px] text-slate-500">
@@ -2029,12 +2129,14 @@ export default function App() {
                                 </div>
                               )}
                               {evidenziaPalestraOrario && (
-                                <span className="mt-0.5 inline-block rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                <span className="mt-0.5 inline-block rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
                                   Stessa ora/palestra
                                 </span>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">{garaGiorno.casa}</td>
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.casa}
+                            </td>
                           </tr>
                         );
                       })}
@@ -2049,7 +2151,7 @@ export default function App() {
                 type="button"
                 disabled={salvataggioInCorso}
                 onClick={() => setBozzaValidazione(null)}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                className="rounded border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 Annulla / Modifica campi
               </button>
@@ -2057,7 +2159,7 @@ export default function App() {
                 type="button"
                 disabled={salvataggioInCorso}
                 onClick={() => void confermaESalvaPartita()}
-                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+                className={`rounded px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-60 ${
                   bozzaValidazione.segnalazioni.length > 0
                     ? 'bg-amber-600 hover:bg-amber-700'
                     : 'bg-blue-600 hover:bg-blue-700'
