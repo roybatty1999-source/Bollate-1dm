@@ -1744,46 +1744,25 @@ export default function App() {
         <section className="overflow-hidden rounded border border-slate-400 bg-white shadow-xs">
           <div className="flex items-center justify-between border-b border-slate-300 bg-slate-200/80 px-3 py-1.5 text-[11px] font-medium text-slate-700">
             <span>Foglio 1 · Partite ({partiteFiltrate.length} righe)</span>
-            <span>Formato griglia celle</span>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full border-collapse border border-slate-300 text-left text-xs">
               <thead>
-                <tr className="bg-slate-100 text-[11px] font-semibold text-slate-600">
-                  <th className="w-10 border border-slate-300 bg-slate-200/70 px-2 py-1 text-center font-mono">
+                <tr className="bg-slate-100 text-[11px] font-semibold text-slate-700">
+                  <th className="w-9 border border-slate-300 bg-slate-200/70 px-1.5 py-1 text-center font-mono">
                     #
                   </th>
-                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
-                    A · N°
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
-                    B · Evento
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
-                    C · Data
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
-                    D · Giorno
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
-                    E · Ora
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
-                    F · Squadra
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
-                    G · Avversario
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 text-center font-mono">
-                    H · Campo
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 font-mono">
-                    I · Palestra
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-1 text-right font-mono">
-                    J · Azioni
-                  </th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">N°</th>
+                  <th className="border border-slate-300 px-2 py-1">Evento</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Data</th>
+                  <th className="border border-slate-300 px-2 py-1">Giorno</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Ora</th>
+                  <th className="border border-slate-300 px-2 py-1">Squadra</th>
+                  <th className="border border-slate-300 px-2 py-1">Avversario</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Campo</th>
+                  <th className="border border-slate-300 px-2 py-1">Palestra</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Azioni</th>
                 </tr>
               </thead>
               <tbody>
@@ -1822,25 +1801,25 @@ export default function App() {
                             : 'bg-white hover:bg-sky-50/60'
                         }`}
                       >
-                        <td className="border border-slate-300 bg-slate-100/80 px-2 py-1.5 text-center font-mono text-[11px] font-semibold text-slate-500">
+                        <td className="border border-slate-300 bg-slate-100/80 px-1.5 py-1.5 text-center font-mono text-[11px] font-semibold text-slate-500">
                           {indiceRiga + 1}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center font-mono font-bold text-slate-900">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono font-bold text-slate-900">
                           {partita.numero || ''}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-slate-800">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-slate-800">
                           {partita.evento || ''}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center font-mono text-slate-900">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono text-slate-900">
                           {normalizzaDataGgMmAaaa(partita.data)}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 capitalize text-slate-800">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 capitalize text-slate-800">
                           {partita.giorno}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center font-mono tabular-nums text-slate-900">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums text-slate-900">
                           {formattaOrario(partita.orario)}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 font-semibold text-slate-900">
                           <div>{partita.squadra}</div>
                           {haEvidenzaAudit && (
                             <div className="mt-1 space-y-0.5 whitespace-normal">
@@ -1855,10 +1834,10 @@ export default function App() {
                             </div>
                           )}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-slate-800">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-slate-800">
                           {partita.avversario}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 text-center">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center">
                           <span
                             className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${badgeCampoClasse(
                               partita.casa
@@ -1867,29 +1846,29 @@ export default function App() {
                             {partita.casa}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2.5 py-1.5 font-medium text-slate-900">
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 font-medium text-slate-900">
                           {partita.palestra}
                         </td>
-                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1 text-right">
+                        <td className="whitespace-nowrap border border-slate-300 px-1.5 py-1 text-center">
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => apriPopupIndirizzoPalestra(partita)}
-                              className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-900 hover:bg-sky-100"
+                              className="rounded border border-sky-400 bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
                             >
                               Indirizzo
                             </button>
                             <button
                               type="button"
                               onClick={() => avviaModificaPartita(partita)}
-                              className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-950 hover:bg-amber-100"
+                              className="rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
                             >
                               Modifica
                             </button>
                             <button
                               type="button"
                               onClick={() => void gestisciEliminazionePartita(partita.id)}
-                              className="rounded border border-red-300 bg-white px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-50"
+                              className="rounded border border-red-300 bg-white px-1.5 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-50"
                             >
                               Elimina
                             </button>
