@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabaseClient';
 
+type TipoCampoGara = 'Casa' | 'Trasferta' | 'N/A';
+
 interface OpzioneEntita {
   id: string;
   name: string;
@@ -24,7 +26,7 @@ interface PartitaRecord {
   data: string;
   giorno: string;
   orario: string;
-  casa: boolean;
+  casa: TipoCampoGara;
   palestraId?: string | null;
   palestra: string;
   createdAt?: string;
@@ -53,7 +55,7 @@ interface BozzaValidazione {
     data: string;
     giorno: string | null;
     orario: string;
-    casa: boolean;
+    casa: TipoCampoGara;
     palestra_id: string;
     palestra: string;
   };
@@ -76,15 +78,101 @@ function normalizzaTesto(valore: string): string {
   return valore.trim().toLowerCase();
 }
 
-function calcolaGiornoSettimana(dataIso: string): string {
-  if (!dataIso) return '';
-  const parti = dataIso.split('-').map((parte) => Number(parte));
-  if (parti.length !== 3) return '';
-  const [anno, mese, giorno] = parti;
-  if (!anno || !mese || !giorno) return '';
+function normalizzaCampoGara(valore: unknown): TipoCampoGara {
+  if (typeof valore === 'boolean') {
+    return valore ? 'Casa' : 'Trasferta';
+  }
+  if (typeof valore === 'string') {
+    const pulito = valore.trim().toLowerCase();
+    if (pulito === 'casa') return 'Casa';
+    if (pulito === 'trasferta' || pulito === 'trasf.' || pulito === 'trasf') {
+      return 'Trasferta';
+    }
+    if (pulito === 'n/a' || pulito === 'na' || pulito === '') {
+      return 'N/A';
+    }
+  }
+  return 'N/A';
+}
+
+function formattaMascheraData(valoreInput: string): string {
+  const soloCifre = valoreInput.replace(/\D/g, '').slice(0, 8);
+  if (soloCifre.length <= 2) return soloCifre;
+  if (soloCifre.length <= 4) return `${soloCifre.slice(0, 2)}/${soloCifre.slice(2)}`;
+  return `${soloCifre.slice(0, 2)}/${soloCifre.slice(2, 4)}/${soloCifre.slice(4)}`;
+}
+
+function normalizzaDataGgMmAaaa(valore: unknown): string {
+  if (!valore) return '';
+  const testo = String(valore).trim();
+  const matchIso = testo.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (matchIso) {
+    return `${matchIso[3]}/${matchIso[2]}/${matchIso[1]}`;
+  }
+  const matchIt = testo.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (matchIt) {
+    return `${matchIt[1]}/${matchIt[2]}/${matchIt[3]}`;
+  }
+  return testo;
+}
+
+function dataGgMmAaaaValida(dataGgMmAaaa: string): boolean {
+  const match = dataGgMmAaaa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return false;
+  const giorno = Number(match[1]);
+  const mese = Number(match[2]);
+  const anno = Number(match[3]);
+  if (mese < 1 || mese > 12 || giorno < 1 || giorno > 31 || anno < 1900 || anno > 2100) {
+    return false;
+  }
+  const dataVerifica = new Date(anno, mese - 1, giorno);
+  return (
+    dataVerifica.getFullYear() === anno &&
+    dataVerifica.getMonth() === mese - 1 &&
+    dataVerifica.getDate() === giorno
+  );
+}
+
+function dataGgMmAaaaInIso(dataGgMmAaaa: string): string {
+  const match = dataGgMmAaaa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+  return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+function calcolaGiornoSettimana(dataGgMmAaaa: string): string {
+  const match = dataGgMmAaaa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+  const giorno = Number(match[1]);
+  const mese = Number(match[2]);
+  const anno = Number(match[3]);
   const dataLocale = new Date(anno, mese - 1, giorno);
   if (Number.isNaN(dataLocale.getTime())) return '';
   return GIORNI_SETTIMANA[dataLocale.getDay()] ?? '';
+}
+
+function formattaMascheraOrario(valoreInput: string): string {
+  const soloCifre = valoreInput.replace(/\D/g, '').slice(0, 4);
+  if (soloCifre.length <= 2) return soloCifre;
+  return `${soloCifre.slice(0, 2)}:${soloCifre.slice(2)}`;
+}
+
+function formattaOrario(orarioValore: string): string {
+  if (!orarioValore) return '';
+  const pulito = orarioValore.trim();
+  const match = pulito.match(/^(\d{1,2}):(\d{2})/);
+  if (match) {
+    const ore = match[1].padStart(2, '0');
+    return `${ore}:${match[2]}`;
+  }
+  return pulito.slice(0, 5);
+}
+
+function orarioHhMmValido(orarioHhMm: string): boolean {
+  const match = orarioHhMm.match(/^(\d{2}):(\d{2})$/);
+  if (!match) return false;
+  const ore = Number(match[1]);
+  const minuti = Number(match[2]);
+  return ore >= 0 && ore <= 23 && minuti >= 0 && minuti <= 59;
 }
 
 function formattaIndirizzoPalestra(palestra?: PalestraDettaglio | null): string {
@@ -124,18 +212,6 @@ function rilevaColonnaSingola(
   const primaRiga = righe[0];
   const chiavi = Object.keys(primaRiga);
   return preferenze.find((c) => c in primaRiga) ?? chiavi[0] ?? 'nome';
-}
-
-function formattaDataItaliana(dataIso: string): string {
-  if (!dataIso) return '';
-  const parti = dataIso.split('-');
-  if (parti.length !== 3) return dataIso;
-  return `${parti[2]}/${parti[1]}/${parti[0]}`;
-}
-
-function formattaOrario(orarioValore: string): string {
-  if (!orarioValore) return '';
-  return orarioValore.slice(0, 5);
 }
 
 function stessaSquadraConfronto(
@@ -258,7 +334,7 @@ export default function App() {
   const [dataPartita, setDataPartita] = useState<string>('');
   const [giornoPartita, setGiornoPartita] = useState<string>('');
   const [orarioPartita, setOrarioPartita] = useState<string>('');
-  const [casaTrasferta, setCasaTrasferta] = useState<'Casa' | 'Trasferta'>('Casa');
+  const [casaTrasferta, setCasaTrasferta] = useState<TipoCampoGara>('N/A');
   const [palestraIdSelezionata, setPalestraIdSelezionata] = useState<string>('');
 
   // Filtri vista
@@ -268,6 +344,7 @@ export default function App() {
   const [filtroAvversario, setFiltroAvversario] = useState<string>('tutti');
   const [filtroPalestra, setFiltroPalestra] = useState<string>('tutte');
   const [filtroSquadra, setFiltroSquadra] = useState<string>('tutte');
+  const [filtroCampo, setFiltroCampo] = useState<string>('tutti');
 
   async function caricaEventi() {
     const { data, error } = await supabase.from('evento').select('*');
@@ -365,9 +442,7 @@ export default function App() {
       .from('partite')
       .select(
         'id, numero, evento, team_id, squadra, avversario, data, giorno, orario, casa, palestra_id, palestra, created_at'
-      )
-      .order('data', { ascending: true })
-      .order('orario', { ascending: true });
+      );
 
     if (error) {
       setErroreMessaggio(`Errore caricamento partite: ${error.message}`);
@@ -376,7 +451,8 @@ export default function App() {
     }
 
     const righeMappate: PartitaRecord[] = (data ?? []).map((riga) => {
-      const dataValore = String(riga.data ?? '');
+      const dataFormattata = normalizzaDataGgMmAaaa(riga.data);
+      const orarioFormattato = formattaOrario(String(riga.orario ?? ''));
       const giornoSalvato = riga.giorno ? String(riga.giorno).trim() : '';
       return {
         id: String(riga.id),
@@ -385,14 +461,20 @@ export default function App() {
         teamId: riga.team_id ? String(riga.team_id) : null,
         squadra: String(riga.squadra ?? ''),
         avversario: riga.avversario ? String(riga.avversario) : '',
-        data: dataValore,
-        giorno: giornoSalvato || calcolaGiornoSettimana(dataValore),
-        orario: String(riga.orario ?? ''),
-        casa: Boolean(riga.casa),
+        data: dataFormattata,
+        giorno: giornoSalvato || calcolaGiornoSettimana(dataFormattata),
+        orario: orarioFormattato,
+        casa: normalizzaCampoGara(riga.casa),
         palestraId: riga.palestra_id ? String(riga.palestra_id) : null,
         palestra: String(riga.palestra ?? ''),
         createdAt: riga.created_at ? String(riga.created_at) : undefined,
       };
+    });
+
+    righeMappate.sort((a, b) => {
+      const chiaveA = `${dataGgMmAaaaInIso(a.data)} ${formattaOrario(a.orario)}`;
+      const chiaveB = `${dataGgMmAaaaInIso(b.data)} ${formattaOrario(b.orario)}`;
+      return chiaveA.localeCompare(chiaveB);
     });
 
     setPartite(righeMappate);
@@ -443,9 +525,14 @@ export default function App() {
     return null;
   }
 
-  function gestisciCambioDataPartita(nuovaData: string) {
-    setDataPartita(nuovaData);
-    setGiornoPartita(calcolaGiornoSettimana(nuovaData));
+  function gestisciCambioDataPartita(valoreInput: string) {
+    const maschera = formattaMascheraData(valoreInput);
+    setDataPartita(maschera);
+    setGiornoPartita(calcolaGiornoSettimana(maschera));
+  }
+
+  function gestisciCambioOrarioPartita(valoreInput: string) {
+    setOrarioPartita(formattaMascheraOrario(valoreInput));
   }
 
   function eseguiControlloCalendario() {
@@ -643,7 +730,7 @@ export default function App() {
     setDataPartita('');
     setGiornoPartita('');
     setOrarioPartita('');
-    setCasaTrasferta('Casa');
+    setCasaTrasferta('N/A');
     setPalestraIdSelezionata('');
     setBozzaValidazione(null);
   }
@@ -662,15 +749,17 @@ export default function App() {
     );
 
     const matchPalestra = trovaDettaglioPalestra(partita.palestraId, partita.palestra);
+    const dataFormattata = normalizzaDataGgMmAaaa(partita.data);
+    const orarioFormattato = formattaOrario(partita.orario);
 
     setNumeroPartita(partita.numero);
     setEventoSelezionato(partita.evento);
     setTeamIdSelezionato(matchSquadraPerId?.id ?? matchSquadraPerNome?.id ?? '');
     setAvversarioSelezionato(partita.avversario);
-    setDataPartita(partita.data);
-    setGiornoPartita(partita.giorno || calcolaGiornoSettimana(partita.data));
-    setOrarioPartita(formattaOrario(partita.orario));
-    setCasaTrasferta(partita.casa ? 'Casa' : 'Trasferta');
+    setDataPartita(dataFormattata);
+    setGiornoPartita(partita.giorno || calcolaGiornoSettimana(dataFormattata));
+    setOrarioPartita(orarioFormattato);
+    setCasaTrasferta(partita.casa);
     setPalestraIdSelezionata(matchPalestra?.id ?? '');
   }
 
@@ -685,20 +774,31 @@ export default function App() {
     const palestraScelta = listaPalestre.find(
       (palestraItem) => palestraItem.id === palestraIdSelezionata
     );
+    const dataPulita = normalizzaDataGgMmAaaa(dataPartita);
+    const orarioNuovoPulito = formattaOrario(orarioPartita);
 
-    if (!squadraScelta || !dataPartita || !orarioPartita || !palestraScelta) {
-      setErroreMessaggio('Seleziona squadra e palestra e compila data e orario.');
+    if (!squadraScelta || !palestraScelta) {
+      setErroreMessaggio('Seleziona squadra e palestra.');
+      return;
+    }
+
+    if (!dataGgMmAaaaValida(dataPulita)) {
+      setErroreMessaggio('Inserisci una data valida nel formato gg/mm/aaaa.');
+      return;
+    }
+
+    if (!orarioHhMmValido(orarioNuovoPulito)) {
+      setErroreMessaggio('Inserisci un orario valido nel formato hh:mm.');
       return;
     }
 
     const numeroPulito = numeroPartita.trim();
     const eventoPulito = eventoSelezionato.trim();
     const avversarioPulito = avversarioSelezionato.trim();
-    const giornoCalcolato = calcolaGiornoSettimana(dataPartita) || giornoPartita.trim();
-    const orarioNuovoPulito = formattaOrario(orarioPartita);
+    const giornoCalcolato = calcolaGiornoSettimana(dataPulita) || giornoPartita.trim();
     const altrePartite = partite.filter((item) => item.id !== idInModifica);
     const partiteDelGiorno = altrePartite
-      .filter((item) => item.data === dataPartita)
+      .filter((item) => normalizzaDataGgMmAaaa(item.data) === dataPulita)
       .sort((a, b) => formattaOrario(a.orario).localeCompare(formattaOrario(b.orario)));
 
     const segnalazioni: SegnalazioneGara[] = [];
@@ -718,9 +818,9 @@ export default function App() {
         segnalazioni.push({
           tipo: 'stessaSquadraGiorno',
           titolo: 'Stessa squadra nello stesso giorno',
-          dettaglio: `${squadraScelta.name} ha già in programma una gara il ${formattaDataItaliana(
-            dataPartita
-          )} alle ${formattaOrario(garaEsistente.orario)} presso ${garaEsistente.palestra}.`,
+          dettaglio: `${squadraScelta.name} ha già in programma una gara il ${dataPulita} alle ${formattaOrario(
+            garaEsistente.orario
+          )} presso ${garaEsistente.palestra}.`,
         });
       }
 
@@ -740,10 +840,10 @@ export default function App() {
         team_id: squadraScelta.id,
         squadra: squadraScelta.name,
         avversario: avversarioPulito !== '' ? avversarioPulito : null,
-        data: dataPartita,
+        data: dataPulita,
         giorno: giornoCalcolato !== '' ? giornoCalcolato : null,
         orario: orarioNuovoPulito,
-        casa: casaTrasferta === 'Casa',
+        casa: casaTrasferta,
         palestra_id: palestraScelta.id,
         palestra: palestraScelta.name,
       },
@@ -872,7 +972,7 @@ export default function App() {
           return false;
         }
       }
-      if (filtroMese && !item.data.startsWith(filtroMese)) {
+      if (filtroMese && !dataGgMmAaaaInIso(item.data).startsWith(filtroMese)) {
         return false;
       }
       if (
@@ -909,6 +1009,9 @@ export default function App() {
           return false;
         }
       }
+      if (filtroCampo !== 'tutti' && item.casa !== filtroCampo) {
+        return false;
+      }
       return true;
     });
   }, [
@@ -921,6 +1024,7 @@ export default function App() {
     filtroAvversario,
     filtroPalestra,
     filtroSquadra,
+    filtroCampo,
     listaSquadre,
   ]);
 
@@ -1030,8 +1134,7 @@ export default function App() {
                           {gara.numero ? `[N° ${gara.numero}] ` : ''}
                           {gara.evento ? `[${gara.evento}] ` : ''}
                           {gara.giorno ? `${gara.giorno} ` : ''}
-                          {formattaDataItaliana(gara.data)} · {formattaOrario(gara.orario)}{' '}
-                          — {gara.squadra}
+                          {gara.data} · {formattaOrario(gara.orario)} — {gara.squadra}
                           {gara.avversario ? ` vs ${gara.avversario}` : ''} ({gara.palestra})
                         </p>
                         <button
@@ -1166,17 +1269,21 @@ export default function App() {
               </select>
             </div>
 
+            {/* Campo Data in formato gg/mm/aaaa */}
             <div className="md:col-span-2">
               <label
                 htmlFor="inputData"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Data *
+                Data (gg/mm/aaaa) *
               </label>
               <input
                 id="inputData"
-                type="date"
+                type="text"
+                inputMode="numeric"
+                maxLength={10}
                 required
+                placeholder="gg/mm/aaaa"
                 value={dataPartita}
                 onChange={(evento) => gestisciCambioDataPartita(evento.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -1201,19 +1308,23 @@ export default function App() {
               />
             </div>
 
+            {/* Campo Orario in formato hh:mm */}
             <div className="md:col-span-1">
               <label
                 htmlFor="inputOrario"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Ora *
+                Ora (hh:mm) *
               </label>
               <input
                 id="inputOrario"
-                type="time"
+                type="text"
+                inputMode="numeric"
+                maxLength={5}
                 required
+                placeholder="hh:mm"
                 value={orarioPartita}
-                onChange={(evento) => setOrarioPartita(evento.target.value)}
+                onChange={(evento) => gestisciCambioOrarioPartita(evento.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -1229,14 +1340,13 @@ export default function App() {
                 id="selectCasaTrasferta"
                 value={casaTrasferta}
                 onChange={(evento) =>
-                  setCasaTrasferta(
-                    evento.target.value === 'Trasferta' ? 'Trasferta' : 'Casa'
-                  )
+                  setCasaTrasferta(normalizzaCampoGara(evento.target.value))
                 }
                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
+                <option value="N/A">N/A</option>
                 <option value="Casa">Casa</option>
-                <option value="Trasferta">Trasf.</option>
+                <option value="Trasferta">Trasferta</option>
               </select>
             </div>
 
@@ -1562,12 +1672,25 @@ export default function App() {
             ))}
           </select>
 
+          <select
+            aria-label="Filtra per campo"
+            value={filtroCampo}
+            onChange={(evento) => setFiltroCampo(evento.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti i campi (Casa/Trasferta/N/A)</option>
+            <option value="Casa">Casa</option>
+            <option value="Trasferta">Trasferta</option>
+            <option value="N/A">N/A</option>
+          </select>
+
           {(filtroMese ||
             filtroGiorno !== 'tutti' ||
             filtroEvento !== 'tutti' ||
             filtroAvversario !== 'tutti' ||
             filtroPalestra !== 'tutte' ||
             filtroSquadra !== 'tutte' ||
+            filtroCampo !== 'tutti' ||
             mostraSoloConflitti) && (
             <button
               type="button"
@@ -1578,6 +1701,7 @@ export default function App() {
                 setFiltroAvversario('tutti');
                 setFiltroPalestra('tutte');
                 setFiltroSquadra('tutte');
+                setFiltroCampo('tutti');
                 setMostraSoloConflitti(false);
               }}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
@@ -1655,7 +1779,7 @@ export default function App() {
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">
-                          {formattaDataItaliana(partita.data)}
+                          {normalizzaDataGgMmAaaa(partita.data)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-slate-700">
                           {partita.giorno || (
@@ -1687,13 +1811,11 @@ export default function App() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${badgeCampoClasse(
                               partita.casa
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
+                            )}`}
                           >
-                            {partita.casa ? 'Casa' : 'Trasferta'}
+                            {partita.casa}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-slate-700">
@@ -1749,7 +1871,7 @@ export default function App() {
                   {bozzaValidazione.payload.giorno
                     ? `${bozzaValidazione.payload.giorno} `
                     : ''}
-                  {formattaDataItaliana(bozzaValidazione.payload.data)}
+                  {bozzaValidazione.payload.data}
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-600">
                   Gara in {idInModifica ? 'modifica' : 'creazione'}:{' '}
@@ -1769,7 +1891,7 @@ export default function App() {
                     : ''}{' '}
                   · <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
                   <strong>{bozzaValidazione.payload.palestra}</strong> (
-                  {bozzaValidazione.payload.casa ? 'Casa' : 'Trasferta'})
+                  {bozzaValidazione.payload.casa})
                 </p>
                 {formattaIndirizzoPalestra(bozzaValidazione.palestraSelezionata) && (
                   <p className="mt-1 text-xs text-slate-500">
@@ -1812,7 +1934,7 @@ export default function App() {
 
             <div className="mb-6">
               <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Partite già presenti il {formattaDataItaliana(bozzaValidazione.payload.data)} (
+                Partite già presenti il {bozzaValidazione.payload.data} (
                 {bozzaValidazione.partiteDelGiorno.length})
               </h4>
 
@@ -1902,9 +2024,7 @@ export default function App() {
                                 </span>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">
-                              {garaGiorno.casa ? 'Casa' : 'Trasferta'}
-                            </td>
+                            <td className="whitespace-nowrap px-3 py-2">{garaGiorno.casa}</td>
                           </tr>
                         );
                       })}
