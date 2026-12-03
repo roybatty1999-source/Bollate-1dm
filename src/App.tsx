@@ -1,3 +1,4 @@
+
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabaseClient';
 
@@ -9,6 +10,7 @@ interface OpzioneEntita {
 interface PartitaRecord {
   id: string;
   numero: string;
+  evento: string;
   teamId?: string | null;
   squadra: string;
   data: string;
@@ -35,6 +37,7 @@ interface EsitoControlloCalendario {
 interface BozzaValidazione {
   payload: {
     numero: string | null;
+    evento: string | null;
     team_id: string;
     squadra: string;
     data: string;
@@ -49,6 +52,21 @@ interface BozzaValidazione {
 
 function normalizzaTesto(valore: string): string {
   return valore.trim().toLowerCase();
+}
+
+function estraiValoreSingoloEvento(riga: Record<string, unknown>): string {
+  const candidati = ['nome', 'name', 'evento', 'codice', 'id'];
+  for (let indice = 0; indice < candidati.length; indice += 1) {
+    const chiave = candidati[indice];
+    const valore = riga[chiave];
+    if (typeof valore === 'string' && valore.trim() !== '') {
+      return valore.trim();
+    }
+  }
+  const valoriStringa = Object.values(riga).filter(
+    (valore): valore is string => typeof valore === 'string' && valore.trim() !== ''
+  );
+  return valoriStringa[0]?.trim() ?? '';
 }
 
 function formattaDataItaliana(dataIso: string): string {
@@ -137,6 +155,8 @@ function analizzaConflittiElenco(elencoPartite: PartitaRecord[]): {
 }
 
 export default function App() {
+  const [listaEventi, setListaEventi] = useState<string[]>([]);
+  const [colonnaEventoDb, setColonnaEventoDb] = useState<string>('nome');
   const [listaSquadre, setListaSquadre] = useState<OpzioneEntita[]>([]);
   const [listaPalestre, setListaPalestre] = useState<OpzioneEntita[]>([]);
   const [partite, setPartite] = useState<PartitaRecord[]>([]);
@@ -154,13 +174,16 @@ export default function App() {
   // Popup di verifica pre-salvataggio
   const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
 
-  // Inserimento rapido nuova palestra
+  // Inserimento rapido nuova palestra e nuovo evento
   const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
   const [aggiuntaPalestraInCorso, setAggiuntaPalestraInCorso] = useState<boolean>(false);
+  const [nuovoEventoValore, setNuovoEventoValore] = useState<string>('');
+  const [aggiuntaEventoInCorso, setAggiuntaEventoInCorso] = useState<boolean>(false);
 
   // Stato del form Nuova Partita / Modifica Partita
   const [idInModifica, setIdInModifica] = useState<string | null>(null);
   const [numeroPartita, setNumeroPartita] = useState<string>('');
+  const [eventoSelezionato, setEventoSelezionato] = useState<string>('');
   const [teamIdSelezionato, setTeamIdSelezionato] = useState<string>('');
   const [dataPartita, setDataPartita] = useState<string>('');
   const [orarioPartita, setOrarioPartita] = useState<string>('');
@@ -169,8 +192,42 @@ export default function App() {
 
   // Filtri vista
   const [filtroMese, setFiltroMese] = useState<string>('');
+  const [filtroEvento, setFiltroEvento] = useState<string>('tutti');
   const [filtroPalestra, setFiltroPalestra] = useState<string>('tutte');
   const [filtroSquadra, setFiltroSquadra] = useState<string>('tutte');
+
+  async function caricaEventi() {
+    const { data, error } = await supabase.from('evento').select('*');
+
+    if (error) {
+      setErroreMessaggio(`Errore caricamento eventi: ${error.message}`);
+      return;
+    }
+
+    const righe = (data ?? []) as Record<string, unknown>[];
+    if (righe.length > 0) {
+      const primaRiga = righe[0];
+      const chiavi = Object.keys(primaRiga);
+      const chiavePreferita =
+        ['nome', 'name', 'evento', 'codice', 'id'].find((c) => c in primaRiga) ??
+        chiavi[0] ??
+        'nome';
+      setColonnaEventoDb(chiavePreferita);
+    }
+
+    const valoriUnici = new Map<string, string>();
+    righe.forEach((riga) => {
+      const valore = estraiValoreSingoloEvento(riga);
+      if (valore !== '') {
+        valoriUnici.set(normalizzaTesto(valore), valore);
+      }
+    });
+
+    const ordinati = Array.from(valoriUnici.values()).sort((a, b) =>
+      a.localeCompare(b, 'it')
+    );
+    setListaEventi(ordinati);
+  }
 
   async function caricaSquadre() {
     const { data, error } = await supabase
@@ -207,7 +264,7 @@ export default function App() {
     const { data, error } = await supabase
       .from('partite')
       .select(
-        'id, numero, team_id, squadra, data, orario, casa, palestra_id, palestra, created_at'
+        'id, numero, evento, team_id, squadra, data, orario, casa, palestra_id, palestra, created_at'
       )
       .order('data', { ascending: true })
       .order('orario', { ascending: true });
@@ -221,6 +278,7 @@ export default function App() {
     const righeMappate: PartitaRecord[] = (data ?? []).map((riga) => ({
       id: String(riga.id),
       numero: riga.numero ? String(riga.numero) : '',
+      evento: riga.evento ? String(riga.evento) : '',
       teamId: riga.team_id ? String(riga.team_id) : null,
       squadra: String(riga.squadra ?? ''),
       data: String(riga.data ?? ''),
@@ -236,6 +294,7 @@ export default function App() {
   }
 
   useEffect(() => {
+    void caricaEventi();
     void caricaSquadre();
     void caricaPalestre();
     void caricaPartite();
@@ -261,8 +320,44 @@ export default function App() {
     }
   }
 
-  async function gestisciAggiuntaPalestra(evento: React.FormEvent<HTMLFormElement>) {
-    evento.preventDefault();
+  async function gestisciAggiuntaEvento(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const valorePulito = nuovoEventoValore.trim();
+    if (!valorePulito) {
+      setErroreMessaggio('Inserisci il valore dell’evento.');
+      return;
+    }
+
+    const duplicato = listaEventi.some(
+      (item) => normalizzaTesto(item) === normalizzaTesto(valorePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questo evento è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaEventoInCorso(true);
+    const { error } = await supabase
+      .from('evento')
+      .insert([{ [colonnaEventoDb]: valorePulito }]);
+    setAggiuntaEventoInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta evento: ${error.message}`);
+      return;
+    }
+
+    setNuovoEventoValore('');
+    setAvvisoSuccesso('Evento aggiunto correttamente.');
+    await caricaEventi();
+    setEventoSelezionato(valorePulito);
+  }
+
+  async function gestisciAggiuntaPalestra(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
     setErroreMessaggio('');
     setAvvisoSuccesso('');
 
@@ -304,6 +399,7 @@ export default function App() {
   function reimpostaForm() {
     setIdInModifica(null);
     setNumeroPartita('');
+    setEventoSelezionato('');
     setTeamIdSelezionato('');
     setDataPartita('');
     setOrarioPartita('');
@@ -333,6 +429,7 @@ export default function App() {
     );
 
     setNumeroPartita(partita.numero);
+    setEventoSelezionato(partita.evento);
     setTeamIdSelezionato(matchSquadraPerId?.id ?? matchSquadraPerNome?.id ?? '');
     setDataPartita(partita.data);
     setOrarioPartita(formattaOrario(partita.orario));
@@ -340,8 +437,8 @@ export default function App() {
     setPalestraIdSelezionata(matchPalestraPerId?.id ?? matchPalestraPerNome?.id ?? '');
   }
 
-  function preparaPopupValidazione(evento: React.FormEvent<HTMLFormElement>) {
-    evento.preventDefault();
+  function preparaPopupValidazione(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
     setErroreMessaggio('');
     setAvvisoSuccesso('');
 
@@ -358,6 +455,7 @@ export default function App() {
     }
 
     const numeroPulito = numeroPartita.trim();
+    const eventoPulito = eventoSelezionato.trim();
     const orarioNuovoPulito = formattaOrario(orarioPartita);
     const altrePartite = partite.filter((item) => item.id !== idInModifica);
     const partiteDelGiorno = altrePartite
@@ -399,6 +497,7 @@ export default function App() {
     setBozzaValidazione({
       payload: {
         numero: numeroPulito !== '' ? numeroPulito : null,
+        evento: eventoPulito !== '' ? eventoPulito : null,
         team_id: squadraScelta.id,
         squadra: squadraScelta.name,
         data: dataPartita,
@@ -475,6 +574,20 @@ export default function App() {
     setEsitoControllo(null);
   }
 
+  const opzioniEventiFiltro = useMemo(() => {
+    const mappa = new Map<string, string>();
+    listaEventi.forEach((ev) => {
+      if (ev.trim() !== '') mappa.set(normalizzaTesto(ev), ev.trim());
+    });
+    partite.forEach((p) => {
+      if (p.evento.trim() !== '') {
+        const chiave = normalizzaTesto(p.evento);
+        if (!mappa.has(chiave)) mappa.set(chiave, p.evento.trim());
+      }
+    });
+    return Array.from(mappa.values()).sort((a, b) => a.localeCompare(b, 'it'));
+  }, [listaEventi, partite]);
+
   const opzioniPalestreFiltro = useMemo(() => {
     const mappaNomi = new Map<string, string>();
 
@@ -507,6 +620,12 @@ export default function App() {
         return false;
       }
       if (
+        filtroEvento !== 'tutti' &&
+        normalizzaTesto(item.evento) !== normalizzaTesto(filtroEvento)
+      ) {
+        return false;
+      }
+      if (
         filtroPalestra !== 'tutte' &&
         normalizzaTesto(item.palestra) !== normalizzaTesto(filtroPalestra)
       ) {
@@ -529,6 +648,7 @@ export default function App() {
     mostraSoloConflitti,
     esitoControllo,
     filtroMese,
+    filtroEvento,
     filtroPalestra,
     filtroSquadra,
     listaSquadre,
@@ -638,6 +758,7 @@ export default function App() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="font-bold">
                           {gara.numero ? `[N° ${gara.numero}] ` : ''}
+                          {gara.evento ? `[${gara.evento}] ` : ''}
                           {formattaDataItaliana(gara.data)} · {formattaOrario(gara.orario)}{' '}
                           — {gara.squadra} ({gara.palestra})
                         </p>
@@ -683,24 +804,47 @@ export default function App() {
 
           <form
             onSubmit={preparaPopupValidazione}
-            className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end"
+            className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end"
           >
             {/* Campo Numero gara */}
-            <div className="md:col-span-2">
+            <div className="md:col-span-1">
               <label
                 htmlFor="inputNumeroPartita"
                 className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                Numero
+                N°
               </label>
               <input
                 id="inputNumeroPartita"
                 type="text"
-                placeholder="es. 101"
+                placeholder="101"
                 value={numeroPartita}
                 onChange={(evento) => setNumeroPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
               />
+            </div>
+
+            {/* Menu a tendina Evento collegato alla tabella evento */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="selectEvento"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Evento
+              </label>
+              <select
+                id="selectEvento"
+                value={eventoSelezionato}
+                onChange={(evento) => setEventoSelezionato(evento.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Seleziona evento</option>
+                {listaEventi.map((eventoItem) => (
+                  <option key={eventoItem} value={eventoItem}>
+                    {eventoItem}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Menu a tendina Squadra collegato alla tabella teams */}
@@ -716,7 +860,7 @@ export default function App() {
                 required
                 value={teamIdSelezionato}
                 onChange={(evento) => setTeamIdSelezionato(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Seleziona squadra</option>
                 {listaSquadre.map((squadraItem) => (
@@ -740,7 +884,7 @@ export default function App() {
                 required
                 value={dataPartita}
                 onChange={(evento) => setDataPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -757,7 +901,7 @@ export default function App() {
                 required
                 value={orarioPartita}
                 onChange={(evento) => setOrarioPartita(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -784,7 +928,7 @@ export default function App() {
             </div>
 
             {/* Menu a tendina Palestra collegato alla tabella palestre */}
-            <div className="md:col-span-2">
+            <div className="md:col-span-3">
               <label
                 htmlFor="selectPalestra"
                 className="mb-1 block text-xs font-semibold text-slate-700"
@@ -796,7 +940,7 @@ export default function App() {
                 required
                 value={palestraIdSelezionata}
                 onChange={(evento) => setPalestraIdSelezionata(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Seleziona palestra</option>
                 {listaPalestre.map((palestraItem) => (
@@ -807,11 +951,11 @@ export default function App() {
               </select>
             </div>
 
-            <div className="md:col-span-2">
+            <div className="md:col-span-12">
               <button
                 type="submit"
                 disabled={salvataggioInCorso}
-                className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 sm:w-auto"
               >
                 {salvataggioInCorso
                   ? 'Salvataggio...'
@@ -822,35 +966,63 @@ export default function App() {
             </div>
           </form>
 
-          {/* Aggiunta rapida nuova palestra */}
-          <form
-            onSubmit={gestisciAggiuntaPalestra}
-            className="mt-5 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4"
-          >
-            <div className="min-w-[220px] flex-1 sm:max-w-xs">
-              <label
-                htmlFor="inputNuovaPalestra"
-                className="mb-1 block text-xs font-medium text-slate-600"
+          {/* Aggiunta rapida nuovo evento e nuova palestra */}
+          <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-2">
+            <form onSubmit={gestisciAggiuntaEvento} className="flex flex-wrap items-end gap-2">
+              <div className="min-w-[180px] flex-1">
+                <label
+                  htmlFor="inputNuovoEvento"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Aggiungi nuovo evento
+                </label>
+                <input
+                  id="inputNuovoEvento"
+                  type="text"
+                  placeholder="es. 1DM / U16F"
+                  value={nuovoEventoValore}
+                  onChange={(evento) => setNuovoEventoValore(evento.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={aggiuntaEventoInCorso}
+                className="rounded-lg border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
-                Aggiungi nuova palestra
-              </label>
-              <input
-                id="inputNuovaPalestra"
-                type="text"
-                placeholder="es. PalaBollate"
-                value={nuovaPalestraNome}
-                onChange={(evento) => setNuovaPalestraNome(evento.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={aggiuntaPalestraInCorso}
-              className="rounded-lg border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+                {aggiuntaEventoInCorso ? 'Aggiunta...' : '+ Aggiungi Evento'}
+              </button>
+            </form>
+
+            <form
+              onSubmit={gestisciAggiuntaPalestra}
+              className="flex flex-wrap items-end gap-2"
             >
-              {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Aggiungi Palestra'}
-            </button>
-          </form>
+              <div className="min-w-[180px] flex-1">
+                <label
+                  htmlFor="inputNuovaPalestra"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Aggiungi nuova palestra
+                </label>
+                <input
+                  id="inputNuovaPalestra"
+                  type="text"
+                  placeholder="es. PalaBollate"
+                  value={nuovaPalestraNome}
+                  onChange={(evento) => setNuovaPalestraNome(evento.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={aggiuntaPalestraInCorso}
+                className="rounded-lg border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+              >
+                {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Aggiungi Palestra'}
+              </button>
+            </form>
+          </div>
         </section>
 
         {/* Barra Filtri */}
@@ -864,6 +1036,20 @@ export default function App() {
             onChange={(evento) => setFiltroMese(evento.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
           />
+
+          <select
+            aria-label="Filtra per evento"
+            value={filtroEvento}
+            onChange={(evento) => setFiltroEvento(evento.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti gli eventi</option>
+            {opzioniEventiFiltro.map((eventoItem) => (
+              <option key={eventoItem} value={eventoItem}>
+                {eventoItem}
+              </option>
+            ))}
+          </select>
 
           <select
             aria-label="Filtra per palestra"
@@ -894,6 +1080,7 @@ export default function App() {
           </select>
 
           {(filtroMese ||
+            filtroEvento !== 'tutti' ||
             filtroPalestra !== 'tutte' ||
             filtroSquadra !== 'tutte' ||
             mostraSoloConflitti) && (
@@ -901,6 +1088,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setFiltroMese('');
+                setFiltroEvento('tutti');
                 setFiltroPalestra('tutte');
                 setFiltroSquadra('tutte');
                 setMostraSoloConflitti(false);
@@ -919,6 +1107,7 @@ export default function App() {
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Numero</th>
+                  <th className="px-4 py-3">Evento</th>
                   <th className="px-4 py-3">Data</th>
                   <th className="px-4 py-3">Orario</th>
                   <th className="px-4 py-3">Squadra</th>
@@ -930,13 +1119,13 @@ export default function App() {
               <tbody className="divide-y divide-slate-100">
                 {caricamento ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                       Caricamento partite in corso...
                     </td>
                   </tr>
                 ) : partiteFiltrate.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                       Nessuna partita trovata per i filtri selezionati.
                     </td>
                   </tr>
@@ -957,6 +1146,15 @@ export default function App() {
                           {partita.numero ? (
                             <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold tracking-wide text-blue-800">
                               #{partita.numero}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          {partita.evento ? (
+                            <span className="inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-800">
+                              {partita.evento}
                             </span>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
@@ -1047,6 +1245,11 @@ export default function App() {
                       #{bozzaValidazione.payload.numero}
                     </span>
                   )}
+                  {bozzaValidazione.payload.evento && (
+                    <span className="mr-1.5 inline-flex items-center rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-900">
+                      {bozzaValidazione.payload.evento}
+                    </span>
+                  )}
                   <strong>{bozzaValidazione.payload.squadra}</strong> ·{' '}
                   <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
                   <strong>{bozzaValidazione.payload.palestra}</strong> (
@@ -1101,6 +1304,7 @@ export default function App() {
                     <thead className="bg-slate-50 font-semibold text-slate-600">
                       <tr>
                         <th className="px-3 py-2">Numero</th>
+                        <th className="px-3 py-2">Evento</th>
                         <th className="px-3 py-2">Orario</th>
                         <th className="px-3 py-2">Squadra</th>
                         <th className="px-3 py-2">Palestra</th>
@@ -1136,6 +1340,9 @@ export default function App() {
                           >
                             <td className="whitespace-nowrap px-3 py-2 font-bold text-blue-800">
                               {garaGiorno.numero ? `#${garaGiorno.numero}` : '—'}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2 text-indigo-800">
+                              {garaGiorno.evento || '—'}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2">
                               {formattaOrario(garaGiorno.orario)}
