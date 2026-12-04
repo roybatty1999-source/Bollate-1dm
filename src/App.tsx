@@ -1,1014 +1,2171 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabaseClient';
-import {
-  Users,
-  Calendar,
-  BarChart3,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  AlertCircle,
-  Plus,
-  Trash2,
-  Edit2,
-  Search,
-  CheckCheck,
-  UserX,
-  FileText,
-  TrendingUp,
-  RefreshCw,
-  ChevronRight,
-  Printer,
-  X,
-  Shield
-} from 'lucide-react';
 
-const ROLES = [
-  { code: 'P', label: 'Palleggiatore', badge: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300' },
-  { code: 'O', label: 'Opposto', badge: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' },
-  { code: 'L', label: 'Libero', badge: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' },
-  { code: 'C', label: 'Centrale', badge: 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300' },
-  { code: 'M', label: 'Banda', badge: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' },
+type TipoCampoGara = 'Casa' | 'Trasferta' | 'N/A';
+
+interface OpzioneEntita {
+  id: string;
+  name: string;
+}
+
+interface PalestraDettaglio {
+  id: string;
+  name: string;
+  indirizzo: string;
+  comune: string;
+  provincia: string;
+}
+
+interface PartitaRecord {
+  id: string;
+  numero: string;
+  evento: string;
+  teamId?: string | null;
+  squadra: string;
+  avversario: string;
+  data: string;
+  giorno: string;
+  orario: string;
+  casa: TipoCampoGara;
+  palestraId?: string | null;
+  palestra: string;
+}
+
+interface SegnalazioneGara {
+  tipo: 'stessaSquadraGiorno' | 'stessaPalestraOrario';
+  titolo: string;
+  dettaglio: string;
+}
+
+interface EsitoControlloCalendario {
+  eseguitoIl: string;
+  totalePartiteAnalizzate: number;
+  partiteCoinvolteIds: Set<string>;
+  dettaglioPerPartita: Map<string, SegnalazioneGara[]>;
+}
+
+interface BozzaValidazione {
+  payload: {
+    numero: string | null;
+    evento: string | null;
+    team_id: string;
+    squadra: string;
+    avversario: string | null;
+    data: string;
+    giorno: string | null;
+    orario: string;
+    casa: TipoCampoGara;
+    palestra_id: string;
+    palestra: string;
+  };
+  palestraSelezionata: PalestraDettaglio | null;
+  partiteDelGiorno: PartitaRecord[];
+  segnalazioni: SegnalazioneGara[];
+}
+
+interface InfoPopupPalestra {
+  nomePalestra: string;
+  dettaglio: PalestraDettaglio | null;
+}
+
+const GIORNI_SETTIMANA = [
+  'domenica',
+  'lunedi',
+  'martedi',
+  'mercoledi',
+  'giovedi',
+  'venerdi',
+  'sabato',
 ];
 
-const DEFAULT_ROLE = 'M';
+function normalizzaTesto(valore: string): string {
+  return valore.trim().toLowerCase();
+}
 
-const getRole = (code) => ROLES.find((r) => r.code === code) || ROLES.find((r) => r.code === DEFAULT_ROLE);
+function normalizzaCampoGara(valore: unknown): TipoCampoGara {
+  if (typeof valore === 'boolean') {
+    return valore ? 'Casa' : 'Trasferta';
+  }
+  if (typeof valore === 'string') {
+    const pulito = valore.trim().toLowerCase();
+    if (pulito === 'casa') return 'Casa';
+    if (pulito === 'trasferta' || pulito === 'trasf.' || pulito === 'trasf') {
+      return 'Trasferta';
+    }
+    if (pulito === 'n/a' || pulito === 'na' || pulito === '') {
+      return 'N/A';
+    }
+  }
+  return 'N/A';
+}
 
-const normalizeRole = (role) => {
-  const match = ROLES.find((r) => r.code === role || r.label === role);
-  return match ? match.code : DEFAULT_ROLE;
-};
+function formattaMascheraData(valoreInput: string): string {
+  const soloCifre = valoreInput.replace(/\D/g, '').slice(0, 8);
+  if (soloCifre.length <= 2) return soloCifre;
+  if (soloCifre.length <= 4) return `${soloCifre.slice(0, 2)}/${soloCifre.slice(2)}`;
+  return `${soloCifre.slice(0, 2)}/${soloCifre.slice(2, 4)}/${soloCifre.slice(4)}`;
+}
+
+function normalizzaDataGgMmAaaa(valore: unknown): string {
+  if (!valore) return '';
+  const testo = String(valore).trim();
+  if (testo.startsWith('0001-01-01') || testo.startsWith('01/01/0001')) {
+    return '';
+  }
+  const matchIso = testo.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (matchIso) {
+    return `${matchIso[3]}/${matchIso[2]}/${matchIso[1]}`;
+  }
+  const matchIt = testo.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (matchIt) {
+    return `${matchIt[1]}/${matchIt[2]}/${matchIt[3]}`;
+  }
+  return testo;
+}
+
+function dataGgMmAaaaValida(dataGgMmAaaa: string): boolean {
+  const match = dataGgMmAaaa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return false;
+  const giorno = Number(match[1]);
+  const mese = Number(match[2]);
+  const anno = Number(match[3]);
+  if (mese < 1 || mese > 12 || giorno < 1 || giorno > 31 || anno < 1900 || anno > 2100) {
+    return false;
+  }
+  const dataVerifica = new Date(anno, mese - 1, giorno);
+  return (
+    dataVerifica.getFullYear() === anno &&
+    dataVerifica.getMonth() === mese - 1 &&
+    dataVerifica.getDate() === giorno
+  );
+}
+
+function dataGgMmAaaaInIso(dataGgMmAaaa: string): string {
+  const pulita = normalizzaDataGgMmAaaa(dataGgMmAaaa);
+  const match = pulita.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+  return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+function calcolaGiornoSettimana(dataGgMmAaaa: string): string {
+  const pulita = normalizzaDataGgMmAaaa(dataGgMmAaaa);
+  const match = pulita.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+  const giorno = Number(match[1]);
+  const mese = Number(match[2]);
+  const anno = Number(match[3]);
+  const dataLocale = new Date(anno, mese - 1, giorno);
+  if (Number.isNaN(dataLocale.getTime())) return '';
+  return GIORNI_SETTIMANA[dataLocale.getDay()] ?? '';
+}
+
+function formattaMascheraOrario(valoreInput: string): string {
+  const soloCifre = valoreInput.replace(/\D/g, '').slice(0, 4);
+  if (soloCifre.length <= 2) return soloCifre;
+  return `${soloCifre.slice(0, 2)}:${soloCifre.slice(2)}`;
+}
+
+function formattaOrario(orarioValore: string): string {
+  if (!orarioValore) return '';
+  const pulito = orarioValore.trim();
+  if (pulito === '00:00:00' || pulito === '00:00') return '';
+  const match = pulito.match(/^(\d{1,2}):(\d{2})/);
+  if (match) {
+    const ore = match[1].padStart(2, '0');
+    return `${ore}:${match[2]}`;
+  }
+  return pulito.slice(0, 5);
+}
+
+function orarioHhMmValido(orarioHhMm: string): boolean {
+  const match = orarioHhMm.match(/^(\d{2}):(\d{2})$/);
+  if (!match) return false;
+  const ore = Number(match[1]);
+  const minuti = Number(match[2]);
+  return ore >= 0 && ore <= 23 && minuti >= 0 && minuti <= 59;
+}
+
+function formattaIndirizzoPalestra(palestra?: PalestraDettaglio | null): string {
+  if (!palestra) return '';
+  const partiLocalita: string[] = [];
+  if (palestra.comune.trim() !== '') {
+    partiLocalita.push(palestra.comune.trim());
+  }
+  if (palestra.provincia.trim() !== '') {
+    partiLocalita.push(`(${palestra.provincia.trim().toUpperCase()})`);
+  }
+  const localita = partiLocalita.join(' ');
+  const pezzi = [palestra.indirizzo.trim(), localita].filter((p) => p !== '');
+  return pezzi.join(' — ');
+}
+
+function badgeCampoClasse(campo: TipoCampoGara): string {
+  if (campo === 'Casa') return 'bg-emerald-50 text-emerald-900 border border-emerald-200';
+  if (campo === 'Trasferta') return 'bg-sky-50 text-sky-900 border border-sky-200';
+  return 'bg-amber-50 text-amber-900 border border-amber-200';
+}
+
+function estraiValoreSingoloCampo(riga: Record<string, unknown>): string {
+  const candidati = ['nome', 'name', 'avversario', 'evento', 'codice', 'id'];
+  for (let indice = 0; indice < candidati.length; indice += 1) {
+    const chiave = candidati[indice];
+    const valore = riga[chiave];
+    if (typeof valore === 'string' && valore.trim() !== '') {
+      return valore.trim();
+    }
+  }
+  const valoriStringa = Object.values(riga).filter(
+    (valore): valore is string => typeof valore === 'string' && valore.trim() !== ''
+  );
+  return valoriStringa[0]?.trim() ?? '';
+}
+
+function rilevaColonnaSingola(
+  righe: Record<string, unknown>[],
+  preferenze: string[]
+): string {
+  if (righe.length === 0) return preferenze[0] ?? 'nome';
+  const primaRiga = righe[0];
+  const chiavi = Object.keys(primaRiga);
+  return preferenze.find((c) => c in primaRiga) ?? chiavi[0] ?? 'nome';
+}
+
+function stessaSquadraConfronto(
+  squadraA: { teamId?: string | null; squadra: string },
+  squadraB: { teamId?: string | null; squadra: string }
+): boolean {
+  if (squadraA.teamId && squadraB.teamId && squadraA.teamId === squadraB.teamId) {
+    return true;
+  }
+  const nomeA = normalizzaTesto(squadraA.squadra);
+  const nomeB = normalizzaTesto(squadraB.squadra);
+  return nomeA !== '' && nomeA === nomeB;
+}
+
+function stessaPalestraConfronto(
+  palestraA: { palestraId?: string | null; palestra: string },
+  palestraB: { palestraId?: string | null; palestra: string }
+): boolean {
+  if (
+    palestraA.palestraId &&
+    palestraB.palestraId &&
+    palestraA.palestraId === palestraB.palestraId
+  ) {
+    return true;
+  }
+  const nomeA = normalizzaTesto(palestraA.palestra);
+  const nomeB = normalizzaTesto(palestraB.palestra);
+  return nomeA !== '' && nomeA === nomeB;
+}
+
+function analizzaConflittiElenco(elencoPartite: PartitaRecord[]): {
+  partiteCoinvolteIds: Set<string>;
+  dettaglioPerPartita: Map<string, SegnalazioneGara[]>;
+} {
+  const partiteCoinvolteIds = new Set<string>();
+  const dettaglioPerPartita = new Map<string, SegnalazioneGara[]>();
+
+  for (let indiceA = 0; indiceA < elencoPartite.length; indiceA += 1) {
+    const garaA = elencoPartite[indiceA];
+    const segnalazioniA: SegnalazioneGara[] = [];
+    const orarioPulitoA = formattaOrario(garaA.orario);
+
+    for (let indiceB = 0; indiceB < elencoPartite.length; indiceB += 1) {
+      if (indiceA === indiceB) continue;
+      const garaB = elencoPartite[indiceB];
+      if (!garaA.data || !garaB.data || garaA.data !== garaB.data) continue;
+
+      const orarioPulitoB = formattaOrario(garaB.orario);
+
+      if (stessaSquadraConfronto(garaA, garaB)) {
+        segnalazioniA.push({
+          tipo: 'stessaSquadraGiorno',
+          titolo: 'Stessa squadra nello stesso giorno',
+          dettaglio: `${garaA.squadra} ha anche una partita alle ${orarioPulitoB} presso ${garaB.palestra}.`,
+        });
+      }
+
+      if (stessaPalestraConfronto(garaA, garaB) && orarioPulitoA === orarioPulitoB) {
+        segnalazioniA.push({
+          tipo: 'stessaPalestraOrario',
+          titolo: 'Stessa palestra nello stesso orario',
+          dettaglio: `${garaA.palestra} occupata alle ${orarioPulitoB} anche da ${garaB.squadra}.`,
+        });
+      }
+    }
+
+    if (segnalazioniA.length > 0) {
+      partiteCoinvolteIds.add(garaA.id);
+      dettaglioPerPartita.set(garaA.id, segnalazioniA);
+    }
+  }
+
+  return { partiteCoinvolteIds, dettaglioPerPartita };
+}
 
 export default function App() {
-  const [activetab, setActivetab] = useState('register');
-  const [teams, setTeams] = useState([]);
-  const [selectedteamid, setSelectedteamid] = useState('');
-  const [players, setPlayers] = useState([]);
-  const [sessions, setSessions] = useState([]);
-  const [attendances, setAttendances] = useState([]);
-  const [selectedsessionid, setSelectedsessionid] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [listaEventi, setListaEventi] = useState<string[]>([]);
+  const [colonnaEventoDb, setColonnaEventoDb] = useState<string>('nome');
+  const [listaAvversari, setListaAvversari] = useState<string[]>([]);
+  const [colonnaAvversarioDb, setColonnaAvversarioDb] = useState<string>('nome');
+  const [listaSquadre, setListaSquadre] = useState<OpzioneEntita[]>([]);
+  const [listaPalestre, setListaPalestre] = useState<PalestraDettaglio[]>([]);
+  const [partite, setPartite] = useState<PartitaRecord[]>([]);
+  const [caricamento, setCaricamento] = useState<boolean>(true);
+  const [salvataggioInCorso, setSalvataggioInCorso] = useState<boolean>(false);
+  const [erroreMessaggio, setErroreMessaggio] = useState<string>('');
+  const [avvisoSuccesso, setAvvisoSuccesso] = useState<string>('');
 
-  const [searchplayer, setSearchplayer] = useState('');
-  const [rolefilter, setRolefilter] = useState('all');
+  // Popup indirizzo palestra dalla riga della tabella
+  const [popupPalestra, setPopupPalestra] = useState<InfoPopupPalestra | null>(null);
 
-  const [showplayermodal, setShowplayermodal] = useState(false);
-  const [editingplayer, setEditingplayer] = useState(null);
-  const [playerform, setPlayerform] = useState({ firstname: '', lastname: '', role: DEFAULT_ROLE, number: '' });
+  // Risultato audit "Controlla calendario"
+  const [esitoControllo, setEsitoControllo] = useState<EsitoControlloCalendario | null>(
+    null
+  );
+  const [mostraSoloConflitti, setMostraSoloConflitti] = useState<boolean>(false);
 
-  const [showsessionmodal, setShowsessionmodal] = useState(false);
-  const [editingsession, setEditingsession] = useState(null);
-  const [sessionform, setSessionform] = useState({
-    date: new Date().toISOString().split('T')[0],
-    time: '18:30',
-    notes: ''
-  });
+  // Popup di verifica pre-salvataggio
+  const [bozzaValidazione, setBozzaValidazione] = useState<BozzaValidazione | null>(null);
 
-  const [showteammodal, setShowteammodal] = useState(false);
-  const [teamform, setTeamform] = useState({ name: '' });
+  // Inserimento rapido nuova squadra, nuovo evento, nuovo avversario
+  const [nuovaSquadraNome, setNuovaSquadraNome] = useState<string>('');
+  const [aggiuntaSquadraInCorso, setAggiuntaSquadraInCorso] = useState<boolean>(false);
+  const [nuovoEventoValore, setNuovoEventoValore] = useState<string>('');
+  const [aggiuntaEventoInCorso, setAggiuntaEventoInCorso] = useState<boolean>(false);
+  const [nuovoAvversarioValore, setNuovoAvversarioValore] = useState<string>('');
+  const [aggiuntaAvversarioInCorso, setAggiuntaAvversarioInCorso] =
+    useState<boolean>(false);
 
-  const [selectedplayerdetail, setSelectedplayerdetail] = useState(null);
+  // Inserimento rapido nuova palestra con 4 campi (nome, indirizzo, comune, provincia)
+  const [nuovaPalestraNome, setNuovaPalestraNome] = useState<string>('');
+  const [nuovaPalestraIndirizzo, setNuovaPalestraIndirizzo] = useState<string>('');
+  const [nuovaPalestraComune, setNuovaPalestraComune] = useState<string>('');
+  const [nuovaPalestraProvincia, setNuovaPalestraProvincia] = useState<string>('');
+  const [aggiuntaPalestraInCorso, setAggiuntaPalestraInCorso] = useState<boolean>(false);
 
-  useEffect(() => {
-    loadSupabaseData();
-  }, []);
+  // Stato del form Nuova Partita / Modifica Partita
+  const [idInModifica, setIdInModifica] = useState<string | null>(null);
+  const [numeroPartita, setNumeroPartita] = useState<string>('');
+  const [eventoSelezionato, setEventoSelezionato] = useState<string>('');
+  const [teamIdSelezionato, setTeamIdSelezionato] = useState<string>('');
+  const [avversarioSelezionato, setAvversarioSelezionato] = useState<string>('');
+  const [dataPartita, setDataPartita] = useState<string>('');
+  const [giornoPartita, setGiornoPartita] = useState<string>('');
+  const [orarioPartita, setOrarioPartita] = useState<string>('');
+  const [casaTrasferta, setCasaTrasferta] = useState<TipoCampoGara>('N/A');
+  const [palestraIdSelezionata, setPalestraIdSelezionata] = useState<string>('');
 
-  const loadSupabaseData = async () => {
-    setLoading(true);
-    try {
-      const { data: teamsData } = await supabase.from('teams').select('*');
-      const { data: playersData } = await supabase.from('players').select('*');
-      const { data: sessionsData } = await supabase.from('training_sessions').select('*');
-      const { data: attendancesData } = await supabase.from('attendances').select('*');
+  // Filtri vista
+  const [filtroMese, setFiltroMese] = useState<string>('');
+  const [filtroGiorno, setFiltroGiorno] = useState<string>('tutti');
+  const [filtroEvento, setFiltroEvento] = useState<string>('tutti');
+  const [filtroAvversario, setFiltroAvversario] = useState<string>('tutti');
+  const [filtroPalestra, setFiltroPalestra] = useState<string>('tutte');
+  const [filtroSquadra, setFiltroSquadra] = useState<string>('tutte');
+  const [filtroCampo, setFiltroCampo] = useState<string>('tutti');
 
-      if (teamsData && teamsData.length > 0) {
-        setTeams(teamsData);
-        if (!selectedteamid) {
-          setSelectedteamid(teamsData[0].id);
-        }
-      } else {
-        const { data: newTeam } = await supabase.from('teams').insert([{ name: 'Prima Divisione' }]).select();
-        if (newTeam && newTeam.length > 0) {
-          setTeams(newTeam);
-          setSelectedteamid(newTeam[0].id);
-        }
-      }
+  async function caricaEventi() {
+    const { data, error } = await supabase.from('evento').select('*');
 
-      if (playersData) {
-        setPlayers(playersData.map(p => ({ ...p, role: normalizeRole(p.role) })));
-      }
-      if (sessionsData) {
-        const sortedSessions = sessionsData.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-        setSessions(sortedSessions);
-      }
-      if (attendancesData) {
-        setAttendances(attendancesData);
-      }
-    } catch (error) {
-      console.error('Errore nel caricamento da Supabase:', error);
-    }
-    setLoading(false);
-  };
-
-  // Giocatori filtrati per la squadra selezionata
-  const currentTeamPlayers = useMemo(() => {
-    if (!selectedteamid) return players;
-    return players.filter(p => p.team_id === selectedteamid);
-  }, [players, selectedteamid]);
-
-  // Allenamenti filtrati per la squadra selezionata
-  const currentTeamSessions = useMemo(() => {
-    if (!selectedteamid) return sessions;
-    return sessions.filter(s => s.team_id === selectedteamid);
-  }, [sessions, selectedteamid]);
-
-  // Seleziona automaticamente il primo allenamento della squadra quando cambia team
-  useEffect(() => {
-    if (currentTeamSessions.length > 0) {
-      const exists = currentTeamSessions.some(s => s.id === selectedsessionid);
-      if (!exists) {
-        setSelectedsessionid(currentTeamSessions[0].id);
-      }
-    } else {
-      setSelectedsessionid('');
-    }
-  }, [selectedteamid, currentTeamSessions]);
-
-  const currentSession = useMemo(() => {
-    const session = currentTeamSessions.find(s => s.id === selectedsessionid) || null;
-    if (!session) return null;
-
-    const sessionAttendances = {};
-    attendances
-      .filter(att => att.session_id === selectedsessionid)
-      .forEach(att => {
-        sessionAttendances[att.player_id] = { status: att.status, note: att.note || '' };
-      });
-
-    return { ...session, attendance: sessionAttendances };
-  }, [currentTeamSessions, attendances, selectedsessionid]);
-
-  const handleCreateTeam = async (e) => {
-    e.preventDefault();
-    if (!teamform.name.trim()) return;
-
-    const { data, error } = await supabase.from('teams').insert([{ name: teamform.name }]).select();
-    if (!error && data && data.length > 0) {
-      setTeams([...teams, data[0]]);
-      setSelectedteamid(data[0].id);
-      setShowteammodal(false);
-      setTeamform({ name: '' });
-      loadSupabaseData();
-    } else {
-      alert("Errore nella creazione della squadra");
-    }
-  };
-
-  const handleCreateSession = async (e) => {
-    e.preventDefault();
-    if (!selectedteamid) {
-      alert("Seleziona prima una squadra!");
+    if (error) {
+      setErroreMessaggio(`Errore caricamento eventi: ${error.message}`);
       return;
     }
 
-    const newSessionPayload = {
-      date: sessionform.date,
-      time: sessionform.time,
-      notes: sessionform.notes,
-      team_id: selectedteamid
-    };
-
-    const { data, error } = await supabase
-      .from('training_sessions')
-      .insert([newSessionPayload])
-      .select();
-
-    if (!error && data && data.length > 0) {
-      const createdSession = data[0];
-      setSessions([createdSession, ...sessions]);
-      setSelectedsessionid(createdSession.id);
-      setShowsessionmodal(false);
-      setSessionform({ date: new Date().toISOString().split('T')[0], time: '18:30', notes: '' });
-      loadSupabaseData();
-    } else {
-      alert('Errore nella creazione della sessione');
-    }
-  };
-
-  const handleUpdateSession = async (e) => {
-    e.preventDefault();
-    if (!editingsession) return;
-
-    const { error } = await supabase
-      .from('training_sessions')
-      .update({
-        date: sessionform.date,
-        time: sessionform.time,
-        notes: sessionform.notes
-      })
-      .eq('id', editingsession.id);
-
-    if (!error) {
-      setEditingsession(null);
-      setShowsessionmodal(false);
-      setSessionform({ date: new Date().toISOString().split('T')[0], time: '18:30', notes: '' });
-      loadSupabaseData();
-    } else {
-      alert("Errore durante l'aggiornamento dell'allenamento");
-    }
-  };
-
-  const handleAttendanceChange = async (playerId, status) => {
-    if (!selectedsessionid) return;
-
-    const existingAtt = attendances.find(
-      att => att.session_id === selectedsessionid && att.player_id === playerId
+    const righe = (data ?? []) as Record<string, unknown>[];
+    setColonnaEventoDb(
+      rilevaColonnaSingola(righe, ['nome', 'name', 'evento', 'codice', 'id'])
     );
 
-    const currentNote = existingAtt ? existingAtt.note : '';
-
-    if (existingAtt) {
-      const { error } = await supabase
-        .from('attendances')
-        .update({ status, note: currentNote })
-        .eq('id', existingAtt.id);
-
-      if (!error) loadSupabaseData();
-    } else {
-      const { error } = await supabase
-        .from('attendances')
-        .insert([{ session_id: selectedsessionid, player_id: playerId, status, note: '' }]);
-
-      if (!error) loadSupabaseData();
-    }
-  };
-
-  const handleNoteChange = async (playerId, note) => {
-    if (!selectedsessionid) return;
-
-    const existingAtt = attendances.find(
-      att => att.session_id === selectedsessionid && att.player_id === playerId
-    );
-
-    const currentStatus = existingAtt ? existingAtt.status : 'present';
-
-    if (existingAtt) {
-      const { error } = await supabase
-        .from('attendances')
-        .update({ status: currentStatus, note })
-        .eq('id', existingAtt.id);
-
-      if (!error) loadSupabaseData();
-    } else {
-      const { error } = await supabase
-        .from('attendances')
-        .insert([{ session_id: selectedsessionid, player_id: playerId, status: 'present', note }]);
-
-      if (!error) loadSupabaseData();
-    }
-  };
-
-  const handleBulkAttendance = async (status) => {
-    if (!selectedsessionid) return;
-
-    for (const player of currentTeamPlayers) {
-      const existingAtt = attendances.find(
-        att => att.session_id === selectedsessionid && att.player_id === player.id
-      );
-
-      if (existingAtt) {
-        await supabase
-          .from('attendances')
-          .update({ status })
-          .eq('id', existingAtt.id);
-      } else {
-        await supabase
-          .from('attendances')
-          .insert([{ session_id: selectedsessionid, player_id: player.id, status, note: '' }]);
-      }
-    }
-    loadSupabaseData();
-  };
-
-  const handleSavePlayer = async (e) => {
-    e.preventDefault();
-    if (!selectedteamid) {
-      alert("Seleziona prima una squadra!");
-      return;
-    }
-
-    if (editingplayer) {
-      const { error } = await supabase
-        .from('players')
-        .update({ first_name: playerform.firstname, last_name: playerform.lastname, role: playerform.role, number: playerform.number, team_id: selectedteamid })
-        .eq('id', editingplayer.id);
-
-      if (!error) {
-        setShowplayermodal(false);
-        setEditingplayer(null);
-        setPlayerform({ firstname: '', lastname: '', role: DEFAULT_ROLE, number: '' });
-        loadSupabaseData();
-      }
-    } else {
-      const { error } = await supabase
-        .from('players')
-        .insert([{ first_name: playerform.firstname, last_name: playerform.lastname, role: playerform.role, number: playerform.number, team_id: selectedteamid }]);
-
-      if (!error) {
-        setShowplayermodal(false);
-        setPlayerform({ firstname: '', lastname: '', role: DEFAULT_ROLE, number: '' });
-        loadSupabaseData();
-      }
-    }
-  };
-
-  const handleEditPlayer = (player) => {
-    setEditingplayer(player);
-    setPlayerform({ firstname: player.first_name, lastname: player.last_name, role: player.role, number: player.number || '' });
-    setShowplayermodal(true);
-  };
-
-  const handleDeletePlayer = async (id) => {
-    if (window.confirm("Sei sicuro di voler eliminare questo giocatore?")) {
-      const { error } = await supabase.from('players').delete().eq('id', id);
-      if (!error) loadSupabaseData();
-    }
-  };
-
-  const handleDeleteSession = async (id) => {
-    if (window.confirm("Sei sicuro di voler eliminare questa sessione di allenamento?")) {
-      await supabase.from('attendances').delete().eq('session_id', id);
-      const { error } = await supabase.from('training_sessions').delete().eq('id', id);
-      if (!error) loadSupabaseData();
-    }
-  };
-
-  const handlePrintStats = () => {
-    window.print();
-  };
-
-  const playerStats = useMemo(() => {
-    return currentTeamPlayers.map(player => {
-      let present = 0;
-      let absent = 0;
-      let late = 0;
-      let injured = 0;
-      let totalSessions = currentTeamSessions.length;
-
-      currentTeamSessions.forEach(session => {
-        const att = attendances.find(a => a.session_id === session.id && a.player_id === player.id);
-        if (att) {
-          if (att.status === 'present') present++;
-          else if (att.status === 'absent') absent++;
-          else if (att.status === 'late') late++;
-          else if (att.status === 'injured') injured++;
-        }
-      });
-
-      const effectivePresent = present + late;
-      const rate = totalSessions > 0 ? Math.round((effectivePresent / totalSessions) * 100) : 0;
-
-      return { ...player, present, absent, late, injured, totalSessions, rate };
-    });
-  }, [currentTeamPlayers, currentTeamSessions, attendances]);
-
-  const playerAbsencesDetails = useMemo(() => {
-    if (!selectedplayerdetail) return [];
-    const details = [];
-
-    currentTeamSessions.forEach(session => {
-      const att = attendances.find(a => a.session_id === session.id && a.player_id === selectedplayerdetail.id);
-      if (att) {
-        if (att.status === 'absent') {
-          details.push({ date: session.date, status: 'assente', note: att.note });
-        } else if (att.status === 'injured') {
-          details.push({ date: session.date, status: 'infortunato', note: att.note });
-        }
+    const valoriUnici = new Map<string, string>();
+    righe.forEach((riga) => {
+      const valore = estraiValoreSingoloCampo(riga);
+      if (valore !== '') {
+        valoriUnici.set(normalizzaTesto(valore), valore);
       }
     });
 
-    return details.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [selectedplayerdetail, currentTeamSessions, attendances]);
-
-  const globalStats = useMemo(() => {
-    if (currentTeamSessions.length === 0 || currentTeamPlayers.length === 0) return { avgAttendance: 0, totalSessions: 0 };
-    let totalPossible = currentTeamSessions.length * currentTeamPlayers.length;
-    let totalPresent = 0;
-
-    currentTeamSessions.forEach(session => {
-      currentTeamPlayers.forEach(player => {
-        const att = attendances.find(a => a.session_id === session.id && a.player_id === player.id);
-        if (att && (att.status === 'present' || att.status === 'late')) {
-          totalPresent++;
-        }
-      });
-    });
-
-    return {
-      avgAttendance: totalPossible > 0 ? Math.round((totalPresent / totalPossible) * 100) : 0,
-      totalSessions: currentTeamSessions.length
-    };
-  }, [currentTeamSessions, currentTeamPlayers, attendances]);
-
-  const filteredPlayers = useMemo(() => {
-    return currentTeamPlayers.filter(p => {
-      const fullname = `${p.first_name} ${p.last_name} ${p.number || ''}`.toLowerCase();
-      const matchesSearch = fullname.includes(searchplayer.toLowerCase());
-      const matchesRole = rolefilter === 'all' || p.role === rolefilter;
-      return matchesSearch && matchesRole;
-    });
-  }, [currentTeamPlayers, searchplayer, rolefilter]);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-900 text-white flex items-center justify-center font-sans">
-        <div className="text-center">
-          <RefreshCw className="w-8 h-8 animate-spin mx-auto text-emerald-500 mb-3" />
-          <p className="text-sm">Connessione al database Supabase...</p>
-        </div>
-      </div>
+    setListaEventi(
+      Array.from(valoriUnici.values()).sort((a, b) => a.localeCompare(b, 'it'))
     );
   }
 
-  const currentTeam = teams.find(t => t.id === selectedteamid);
+  async function caricaAvversari() {
+    const { data, error } = await supabase.from('avversari').select('*');
+
+    if (error) {
+      setErroreMessaggio(`Errore caricamento avversari: ${error.message}`);
+      return;
+    }
+
+    const righe = (data ?? []) as Record<string, unknown>[];
+    setColonnaAvversarioDb(
+      rilevaColonnaSingola(righe, ['nome', 'name', 'avversario', 'codice', 'id'])
+    );
+
+    const valoriUnici = new Map<string, string>();
+    righe.forEach((riga) => {
+      const valore = estraiValoreSingoloCampo(riga);
+      if (valore !== '') {
+        valoriUnici.set(normalizzaTesto(valore), valore);
+      }
+    });
+
+    setListaAvversari(
+      Array.from(valoriUnici.values()).sort((a, b) => a.localeCompare(b, 'it'))
+    );
+  }
+
+  async function caricaSquadre() {
+    const { data, error } = await supabase
+      .from('teams')
+      .select('id, name')
+      .order('name', { ascending: true });
+
+    if (error) {
+      setErroreMessaggio(`Errore caricamento squadre: ${error.message}`);
+      return;
+    }
+
+    setListaSquadre(data ?? []);
+  }
+
+  async function caricaPalestre() {
+    const { data, error } = await supabase
+      .from('palestre')
+      .select('id, name, indirizzo, comune, provincia')
+      .order('name', { ascending: true });
+
+    if (error) {
+      setErroreMessaggio(`Errore caricamento palestre: ${error.message}`);
+      return;
+    }
+
+    const righePalestre: PalestraDettaglio[] = (data ?? []).map((riga) => ({
+      id: String(riga.id),
+      name: String(riga.name ?? ''),
+      indirizzo: riga.indirizzo ? String(riga.indirizzo) : '',
+      comune: riga.comune ? String(riga.comune) : '',
+      provincia: riga.provincia ? String(riga.provincia) : '',
+    }));
+
+    setListaPalestre(righePalestre);
+  }
+
+  async function caricaPartite() {
+    setCaricamento(true);
+    setErroreMessaggio('');
+
+    const { data, error } = await supabase
+      .from('partite')
+      .select(
+        'id, numero, evento, team_id, squadra, avversario, data, giorno, orario, casa, palestra_id, palestra'
+      );
+
+    if (error) {
+      setErroreMessaggio(`Errore caricamento partite: ${error.message}`);
+      setCaricamento(false);
+      return;
+    }
+
+    const righeMappate: PartitaRecord[] = (data ?? []).map((riga) => {
+      const dataFormattata = normalizzaDataGgMmAaaa(riga.data);
+      const orarioFormattato = formattaOrario(String(riga.orario ?? ''));
+      const giornoSalvato = riga.giorno ? String(riga.giorno).trim() : '';
+      return {
+        id: String(riga.id),
+        numero: riga.numero ? String(riga.numero) : '',
+        evento: riga.evento ? String(riga.evento) : '',
+        teamId: riga.team_id ? String(riga.team_id) : null,
+        squadra: String(riga.squadra ?? ''),
+        avversario: riga.avversario ? String(riga.avversario) : '',
+        data: dataFormattata,
+        giorno: giornoSalvato || calcolaGiornoSettimana(dataFormattata),
+        orario: orarioFormattato,
+        casa: normalizzaCampoGara(riga.casa),
+        palestraId: riga.palestra_id ? String(riga.palestra_id) : null,
+        palestra: String(riga.palestra ?? ''),
+      };
+    });
+
+    righeMappate.sort((a, b) => {
+      const chiaveA = `${dataGgMmAaaaInIso(a.data)} ${formattaOrario(a.orario)}`;
+      const chiaveB = `${dataGgMmAaaaInIso(b.data)} ${formattaOrario(b.orario)}`;
+      return chiaveA.localeCompare(chiaveB);
+    });
+
+    setPartite(righeMappate);
+    setCaricamento(false);
+  }
+
+  useEffect(() => {
+    void caricaEventi();
+    void caricaAvversari();
+    void caricaSquadre();
+    void caricaPalestre();
+    void caricaPartite();
+  }, []);
+
+  const palestraCorrente = useMemo(() => {
+    if (!palestraIdSelezionata) return null;
+    return listaPalestre.find((item) => item.id === palestraIdSelezionata) ?? null;
+  }, [listaPalestre, palestraIdSelezionata]);
+
+  const mappaPalestrePerId = useMemo(() => {
+    const mappa = new Map<string, PalestraDettaglio>();
+    listaPalestre.forEach((item) => {
+      mappa.set(item.id, item);
+    });
+    return mappa;
+  }, [listaPalestre]);
+
+  const mappaPalestrePerNome = useMemo(() => {
+    const mappa = new Map<string, PalestraDettaglio>();
+    listaPalestre.forEach((item) => {
+      if (item.name.trim() !== '') {
+        mappa.set(normalizzaTesto(item.name), item);
+      }
+    });
+    return mappa;
+  }, [listaPalestre]);
+
+  function trovaDettaglioPalestra(
+    palestraId?: string | null,
+    nomePalestra?: string
+  ): PalestraDettaglio | null {
+    if (palestraId && mappaPalestrePerId.has(palestraId)) {
+      return mappaPalestrePerId.get(palestraId) ?? null;
+    }
+    if (nomePalestra && nomePalestra.trim() !== '') {
+      return mappaPalestrePerNome.get(normalizzaTesto(nomePalestra)) ?? null;
+    }
+    return null;
+  }
+
+  function apriPopupIndirizzoPalestra(partita: PartitaRecord) {
+    const dettaglio = trovaDettaglioPalestra(partita.palestraId, partita.palestra);
+    setPopupPalestra({
+      nomePalestra: dettaglio?.name || partita.palestra || 'Palestra',
+      dettaglio,
+    });
+  }
+
+  function gestisciCambioDataPartita(valoreInput: string) {
+    const maschera = formattaMascheraData(valoreInput);
+    setDataPartita(maschera);
+    setGiornoPartita(calcolaGiornoSettimana(maschera));
+  }
+
+  function gestisciCambioOrarioPartita(valoreInput: string) {
+    setOrarioPartita(formattaMascheraOrario(valoreInput));
+  }
+
+  function eseguiControlloCalendario() {
+    const analisi = analizzaConflittiElenco(partite);
+    const oraAttuale = new Date().toLocaleTimeString('it-IT', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+    setEsitoControllo({
+      eseguitoIl: oraAttuale,
+      totalePartiteAnalizzate: partite.length,
+      partiteCoinvolteIds: analisi.partiteCoinvolteIds,
+      dettaglioPerPartita: analisi.dettaglioPerPartita,
+    });
+
+    if (analisi.partiteCoinvolteIds.size === 0) {
+      setMostraSoloConflitti(false);
+    }
+  }
+
+  async function gestisciAggiuntaSquadra(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const nomePulito = nuovaSquadraNome.trim();
+    if (!nomePulito) {
+      setErroreMessaggio('Inserisci il nome della squadra.');
+      return;
+    }
+
+    const duplicato = listaSquadre.some(
+      (item) => normalizzaTesto(item.name) === normalizzaTesto(nomePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questa squadra è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaSquadraInCorso(true);
+    const { data, error } = await supabase
+      .from('teams')
+      .insert([{ name: nomePulito }])
+      .select('id, name')
+      .single();
+    setAggiuntaSquadraInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta squadra: ${error.message}`);
+      return;
+    }
+
+    setNuovaSquadraNome('');
+    setAvvisoSuccesso('Squadra aggiunta correttamente.');
+    await caricaSquadre();
+    if (data?.id) {
+      setTeamIdSelezionato(String(data.id));
+    }
+  }
+
+  async function gestisciAggiuntaEvento(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const valorePulito = nuovoEventoValore.trim();
+    if (!valorePulito) {
+      setErroreMessaggio('Inserisci il valore dell’evento.');
+      return;
+    }
+
+    const duplicato = listaEventi.some(
+      (item) => normalizzaTesto(item) === normalizzaTesto(valorePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questo evento è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaEventoInCorso(true);
+    const { error } = await supabase
+      .from('evento')
+      .insert([{ [colonnaEventoDb]: valorePulito }]);
+    setAggiuntaEventoInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta evento: ${error.message}`);
+      return;
+    }
+
+    setNuovoEventoValore('');
+    setAvvisoSuccesso('Evento aggiunto correttamente.');
+    await caricaEventi();
+    setEventoSelezionato(valorePulito);
+  }
+
+  async function gestisciAggiuntaAvversario(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const valorePulito = nuovoAvversarioValore.trim();
+    if (!valorePulito) {
+      setErroreMessaggio('Inserisci il nome o codice dell’avversario.');
+      return;
+    }
+
+    const duplicato = listaAvversari.some(
+      (item) => normalizzaTesto(item) === normalizzaTesto(valorePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questo avversario è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaAvversarioInCorso(true);
+    const { error } = await supabase
+      .from('avversari')
+      .insert([{ [colonnaAvversarioDb]: valorePulito }]);
+    setAggiuntaAvversarioInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta avversario: ${error.message}`);
+      return;
+    }
+
+    setNuovoAvversarioValore('');
+    setAvvisoSuccesso('Avversario aggiunto correttamente.');
+    await caricaAvversari();
+    setAvversarioSelezionato(valorePulito);
+  }
+
+  async function gestisciAggiuntaPalestra(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const nomePulito = nuovaPalestraNome.trim();
+    const indirizzoPulito = nuovaPalestraIndirizzo.trim();
+    const comunePulito = nuovaPalestraComune.trim();
+    const provinciaPulita = nuovaPalestraProvincia.trim().toUpperCase();
+
+    if (!nomePulito) {
+      setErroreMessaggio('Inserisci il nome della palestra.');
+      return;
+    }
+
+    const duplicato = listaPalestre.some(
+      (item) => normalizzaTesto(item.name) === normalizzaTesto(nomePulito)
+    );
+    if (duplicato) {
+      setErroreMessaggio('Questa palestra è già presente nell’elenco.');
+      return;
+    }
+
+    setAggiuntaPalestraInCorso(true);
+    const { data, error } = await supabase
+      .from('palestre')
+      .insert([
+        {
+          name: nomePulito,
+          indirizzo: indirizzoPulito !== '' ? indirizzoPulito : null,
+          comune: comunePulito !== '' ? comunePulito : null,
+          provincia: provinciaPulita !== '' ? provinciaPulita : null,
+        },
+      ])
+      .select('id, name, indirizzo, comune, provincia')
+      .single();
+    setAggiuntaPalestraInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore aggiunta palestra: ${error.message}`);
+      return;
+    }
+
+    setNuovaPalestraNome('');
+    setNuovaPalestraIndirizzo('');
+    setNuovaPalestraComune('');
+    setNuovaPalestraProvincia('');
+    setAvvisoSuccesso('Palestra aggiunta correttamente con indirizzo, comune e provincia.');
+    await caricaPalestre();
+    if (data?.id) {
+      setPalestraIdSelezionata(String(data.id));
+    }
+  }
+
+  function reimpostaForm() {
+    setIdInModifica(null);
+    setNumeroPartita('');
+    setEventoSelezionato('');
+    setTeamIdSelezionato('');
+    setAvversarioSelezionato('');
+    setDataPartita('');
+    setGiornoPartita('');
+    setOrarioPartita('');
+    setCasaTrasferta('N/A');
+    setPalestraIdSelezionata('');
+    setBozzaValidazione(null);
+  }
+
+  function avviaModificaPartita(partita: PartitaRecord) {
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+    setBozzaValidazione(null);
+    setIdInModifica(partita.id);
+
+    const matchSquadraPerId = partita.teamId
+      ? listaSquadre.find((item) => item.id === partita.teamId)
+      : undefined;
+    const matchSquadraPerNome = listaSquadre.find(
+      (item) => normalizzaTesto(item.name) === normalizzaTesto(partita.squadra)
+    );
+
+    const matchPalestra = trovaDettaglioPalestra(partita.palestraId, partita.palestra);
+    const dataFormattata = normalizzaDataGgMmAaaa(partita.data);
+    const orarioFormattato = formattaOrario(partita.orario);
+
+    setNumeroPartita(partita.numero);
+    setEventoSelezionato(partita.evento);
+    setTeamIdSelezionato(matchSquadraPerId?.id ?? matchSquadraPerNome?.id ?? '');
+    setAvversarioSelezionato(partita.avversario);
+    setDataPartita(dataFormattata);
+    setGiornoPartita(partita.giorno || calcolaGiornoSettimana(dataFormattata));
+    setOrarioPartita(orarioFormattato);
+    setCasaTrasferta(partita.casa);
+    setPalestraIdSelezionata(matchPalestra?.id ?? '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function preparaPopupValidazione(eventoForm: React.FormEvent<HTMLFormElement>) {
+    eventoForm.preventDefault();
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const squadraScelta = listaSquadre.find(
+      (squadraItem) => squadraItem.id === teamIdSelezionato
+    );
+    const palestraScelta = listaPalestre.find(
+      (palestraItem) => palestraItem.id === palestraIdSelezionata
+    );
+    const dataPulita = normalizzaDataGgMmAaaa(dataPartita);
+    const orarioNuovoPulito = formattaOrario(orarioPartita);
+
+    if (!squadraScelta || !palestraScelta) {
+      setErroreMessaggio('Seleziona squadra e palestra.');
+      return;
+    }
+
+    if (!dataGgMmAaaaValida(dataPulita)) {
+      setErroreMessaggio('Inserisci una data valida nel formato gg/mm/aaaa.');
+      return;
+    }
+
+    if (!orarioHhMmValido(orarioNuovoPulito)) {
+      setErroreMessaggio('Inserisci un orario valido nel formato hh:mm.');
+      return;
+    }
+
+    const numeroPulito = numeroPartita.trim();
+    const eventoPulito = eventoSelezionato.trim();
+    const avversarioPulito = avversarioSelezionato.trim();
+    const giornoCalcolato = calcolaGiornoSettimana(dataPulita) || giornoPartita.trim();
+    const altrePartite = partite.filter((item) => item.id !== idInModifica);
+    const partiteDelGiorno = altrePartite
+      .filter((item) => normalizzaDataGgMmAaaa(item.data) === dataPulita)
+      .sort((a, b) => formattaOrario(a.orario).localeCompare(formattaOrario(b.orario)));
+
+    const segnalazioni: SegnalazioneGara[] = [];
+
+    partiteDelGiorno.forEach((garaEsistente) => {
+      const stessaSquadra = stessaSquadraConfronto(
+        { teamId: squadraScelta.id, squadra: squadraScelta.name },
+        garaEsistente
+      );
+      const stessaPalestra = stessaPalestraConfronto(
+        { palestraId: palestraScelta.id, palestra: palestraScelta.name },
+        garaEsistente
+      );
+      const stessoOrario = formattaOrario(garaEsistente.orario) === orarioNuovoPulito;
+
+      if (stessaSquadra) {
+        segnalazioni.push({
+          tipo: 'stessaSquadraGiorno',
+          titolo: 'Stessa squadra nello stesso giorno',
+          dettaglio: `${squadraScelta.name} ha già in programma una gara il ${dataPulita} alle ${formattaOrario(
+            garaEsistente.orario
+          )} presso ${garaEsistente.palestra}.`,
+        });
+      }
+
+      if (stessaPalestra && stessoOrario) {
+        segnalazioni.push({
+          tipo: 'stessaPalestraOrario',
+          titolo: 'Stessa palestra nello stesso orario',
+          dettaglio: `${palestraScelta.name} è già occupata alle ${orarioNuovoPulito} da ${garaEsistente.squadra}.`,
+        });
+      }
+    });
+
+    setBozzaValidazione({
+      payload: {
+        numero: numeroPulito !== '' ? numeroPulito : null,
+        evento: eventoPulito !== '' ? eventoPulito : null,
+        team_id: squadraScelta.id,
+        squadra: squadraScelta.name,
+        avversario: avversarioPulito !== '' ? avversarioPulito : null,
+        data: dataPulita,
+        giorno: giornoCalcolato !== '' ? giornoCalcolato : null,
+        orario: orarioNuovoPulito,
+        casa: casaTrasferta,
+        palestra_id: palestraScelta.id,
+        palestra: palestraScelta.name,
+      },
+      palestraSelezionata: palestraScelta,
+      partiteDelGiorno,
+      segnalazioni,
+    });
+  }
+
+  async function confermaESalvaPartita() {
+    if (!bozzaValidazione) return;
+
+    setSalvataggioInCorso(true);
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const payloadCorrente = bozzaValidazione.payload;
+
+    if (idInModifica) {
+      const { error } = await supabase
+        .from('partite')
+        .update(payloadCorrente)
+        .eq('id', idInModifica);
+
+      setSalvataggioInCorso(false);
+
+      if (error) {
+        setErroreMessaggio(`Errore aggiornamento partita: ${error.message}`);
+        return;
+      }
+
+      setAvvisoSuccesso('Partita aggiornata correttamente.');
+      reimpostaForm();
+      await caricaPartite();
+      setEsitoControllo(null);
+      return;
+    }
+
+    const { error } = await supabase.from('partite').insert([payloadCorrente]);
+    setSalvataggioInCorso(false);
+
+    if (error) {
+      setErroreMessaggio(`Errore salvataggio partita: ${error.message}`);
+      return;
+    }
+
+    setAvvisoSuccesso('Nuova partita salvata correttamente.');
+    reimpostaForm();
+    await caricaPartite();
+    setEsitoControllo(null);
+  }
+
+  async function gestisciEliminazionePartita(idPartita: string) {
+    setErroreMessaggio('');
+    setAvvisoSuccesso('');
+
+    const { error } = await supabase.from('partite').delete().eq('id', idPartita);
+
+    if (error) {
+      setErroreMessaggio(`Errore eliminazione partita: ${error.message}`);
+      return;
+    }
+
+    if (idInModifica === idPartita) {
+      reimpostaForm();
+    }
+
+    setAvvisoSuccesso('Partita eliminata.');
+    await caricaPartite();
+    setEsitoControllo(null);
+  }
+
+  const opzioniEventiFiltro = useMemo(() => {
+    const mappa = new Map<string, string>();
+    listaEventi.forEach((ev) => {
+      if (ev.trim() !== '') mappa.set(normalizzaTesto(ev), ev.trim());
+    });
+    partite.forEach((p) => {
+      if (p.evento.trim() !== '') {
+        const chiave = normalizzaTesto(p.evento);
+        if (!mappa.has(chiave)) mappa.set(chiave, p.evento.trim());
+      }
+    });
+    return Array.from(mappa.values()).sort((a, b) => a.localeCompare(b, 'it'));
+  }, [listaEventi, partite]);
+
+  const opzioniAvversariFiltro = useMemo(() => {
+    const mappa = new Map<string, string>();
+    listaAvversari.forEach((av) => {
+      if (av.trim() !== '') mappa.set(normalizzaTesto(av), av.trim());
+    });
+    partite.forEach((p) => {
+      if (p.avversario.trim() !== '') {
+        const chiave = normalizzaTesto(p.avversario);
+        if (!mappa.has(chiave)) mappa.set(chiave, p.avversario.trim());
+      }
+    });
+    return Array.from(mappa.values()).sort((a, b) => a.localeCompare(b, 'it'));
+  }, [listaAvversari, partite]);
+
+  const opzioniPalestreFiltro = useMemo(() => {
+    const mappaNomi = new Map<string, string>();
+
+    listaPalestre.forEach((item) => {
+      if (item.name.trim() !== '') {
+        mappaNomi.set(normalizzaTesto(item.name), item.name.trim());
+      }
+    });
+
+    partite.forEach((item) => {
+      if (item.palestra.trim() !== '') {
+        const chiave = normalizzaTesto(item.palestra);
+        if (!mappaNomi.has(chiave)) {
+          mappaNomi.set(chiave, item.palestra.trim());
+        }
+      }
+    });
+
+    return Array.from(mappaNomi.values()).sort((a, b) => a.localeCompare(b, 'it'));
+  }, [listaPalestre, partite]);
+
+  const partiteFiltrate = useMemo(() => {
+    return partite.filter((item) => {
+      if (mostraSoloConflitti && esitoControllo) {
+        if (!esitoControllo.partiteCoinvolteIds.has(item.id)) {
+          return false;
+        }
+      }
+      if (filtroMese && !dataGgMmAaaaInIso(item.data).startsWith(filtroMese)) {
+        return false;
+      }
+      if (
+        filtroGiorno !== 'tutti' &&
+        normalizzaTesto(item.giorno) !== normalizzaTesto(filtroGiorno)
+      ) {
+        return false;
+      }
+      if (
+        filtroEvento !== 'tutti' &&
+        normalizzaTesto(item.evento) !== normalizzaTesto(filtroEvento)
+      ) {
+        return false;
+      }
+      if (
+        filtroAvversario !== 'tutti' &&
+        normalizzaTesto(item.avversario) !== normalizzaTesto(filtroAvversario)
+      ) {
+        return false;
+      }
+      if (
+        filtroPalestra !== 'tutte' &&
+        normalizzaTesto(item.palestra) !== normalizzaTesto(filtroPalestra)
+      ) {
+        return false;
+      }
+      if (filtroSquadra !== 'tutte') {
+        const corrispondeId = item.teamId === filtroSquadra;
+        const squadraFiltroObj = listaSquadre.find((sq) => sq.id === filtroSquadra);
+        const corrispondeNome =
+          squadraFiltroObj &&
+          normalizzaTesto(item.squadra) === normalizzaTesto(squadraFiltroObj.name);
+        if (!corrispondeId && !corrispondeNome) {
+          return false;
+        }
+      }
+      if (filtroCampo !== 'tutti' && item.casa !== filtroCampo) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    partite,
+    mostraSoloConflitti,
+    esitoControllo,
+    filtroMese,
+    filtroGiorno,
+    filtroEvento,
+    filtroAvversario,
+    filtroPalestra,
+    filtroSquadra,
+    filtroCampo,
+    listaSquadre,
+  ]);
+
+  const righeRiepilogoAudit = useMemo(() => {
+    if (!esitoControllo) return [];
+    return partite.filter((gara) => esitoControllo.partiteCoinvolteIds.has(gara.id));
+  }, [esitoControllo, partite]);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-sans transition-colors duration-200">
-      <header className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-30 shadow-sm print:hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center gap-3">
-              <img src="/bva-logo.webp" alt="Bollate Volley Academy" width={48} height={48} className="w-12 h-12 object-contain" />
+    <div className="min-h-screen bg-slate-100 text-slate-900">
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        {/* Intestazione */}
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-slate-300 pb-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              Calendario Bollate 2026/27 — Foglio Partite
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Visualizzazione a griglia stile foglio di calcolo, filtri e controllo concomitanze
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={eseguiControlloCalendario}
+            disabled={caricamento || partite.length === 0}
+            className="rounded border border-amber-700 bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+          >
+            Controlla calendario
+          </button>
+        </header>
+
+        {/* Messaggi di stato / errore */}
+        {erroreMessaggio && (
+          <div className="mb-5 rounded border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-900">
+            {erroreMessaggio}
+          </div>
+        )}
+
+        {avvisoSuccesso && (
+          <div className="mb-5 rounded border border-emerald-400 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+            {avvisoSuccesso}
+          </div>
+        )}
+
+        {/* Risultato audit "Controlla calendario" */}
+        {esitoControllo && (
+          <section className="mb-5 rounded border border-slate-300 bg-white p-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
               <div>
-                <h1 className="text-base sm:text-xl font-bold tracking-tight bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent">
-                  Gestione Presenze BVA
-                </h1>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <select 
-                    value={selectedteamid} 
-                    onChange={(e) => setSelectedteamid(e.target.value)}
-                    className="text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2 py-0.5 focus:outline-none"
+                <h2 className="text-sm font-bold text-slate-900">
+                  Esito Controllo Calendario ({esitoControllo.eseguitoIl})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Analizzate <strong>{esitoControllo.totalePartiteAnalizzate}</strong>{' '}
+                  partite · Partite con segnalazioni:{' '}
+                  <strong>{esitoControllo.partiteCoinvolteIds.size}</strong>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {esitoControllo.partiteCoinvolteIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMostraSoloConflitti((prev) => !prev)}
+                    className={`rounded border px-3 py-1 text-xs font-semibold ${
+                      mostraSoloConflitti
+                        ? 'border-amber-700 bg-amber-100 text-amber-950'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
                   >
-                    {teams.map(t => (
-                      <option key={t.id} value={t.id}>{t.name}</option>
-                    ))}
-                  </select>
-                  <button onClick={() => setShowteammodal(true)} className="text-[10px] text-slate-400 hover:text-emerald-600 underline">
-                    + Nuova Squadra
+                    {mostraSoloConflitti
+                      ? 'Mostra tutte le partite'
+                      : 'Filtra solo partite in conflitto'}
                   </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEsitoControllo(null);
+                    setMostraSoloConflitti(false);
+                  }}
+                  className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  Chiudi report
+                </button>
               </div>
             </div>
 
-            {/* Navigazione Desktop */}
-            <nav className="hidden md:flex space-x-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
-              <button onClick={() => setActivetab('register')} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${activetab === 'register' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-                <CheckCircle2 className="w-4 h-4" /> Registro
-              </button>
-              <button onClick={() => setActivetab('players')} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${activetab === 'players' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-                <Users className="w-4 h-4" /> Rosa ({currentTeamPlayers.length})
-              </button>
-              <button onClick={() => setActivetab('history')} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${activetab === 'history' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-                <Calendar className="w-4 h-4" /> Allenamenti ({currentTeamSessions.length})
-              </button>
-              <button onClick={() => setActivetab('stats')} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${activetab === 'stats' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-                <BarChart3 className="w-4 h-4" /> Statistiche
-              </button>
-            </nav>
-
-            <div className="flex items-center gap-2">
-              <button onClick={() => { setEditingsession(null); setSessionform({ date: new Date().toISOString().split('T')[0], time: '18:30', notes: '' }); setShowsessionmodal(true); }} className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs sm:text-sm font-medium shadow-md transition-all active:scale-95">
-                <Plus className="w-4 h-4" />
-                <span className="hidden sm:inline">Nuovo Allenamento</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Navigazione Mobile */}
-        <div className="md:hidden flex overflow-x-auto bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 p-1.5 gap-1 print:hidden">
-          <button onClick={() => setActivetab('register')} className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${activetab === 'register' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-            <CheckCircle2 className="w-3.5 h-3.5" /> Registro
-          </button>
-          <button onClick={() => setActivetab('players')} className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${activetab === 'players' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-            <Users className="w-3.5 h-3.5" /> Rosa
-          </button>
-          <button onClick={() => setActivetab('history')} className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${activetab === 'history' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-            <Calendar className="w-3.5 h-3.5" /> Storico
-          </button>
-          <button onClick={() => setActivetab('stats')} className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${activetab === 'stats' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
-            <BarChart3 className="w-3.5 h-3.5" /> Stats
-          </button>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 print:p-0 print:m-0 print:max-w-none">
-        {activetab === 'register' && (
-          <div className="space-y-6">
-            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex-1">
-                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                    Seleziona Sessione di Allenamento ({currentTeam?.name})
-                  </label>
-                  {currentTeamSessions.length > 0 ? (
-                    <select
-                      value={selectedsessionid}
-                      onChange={(e) => setSelectedsessionid(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-4 py-2.5 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            {righeRiepilogoAudit.length === 0 ? (
+              <div className="mt-3 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
+                Nessuna concomitanza di squadra nello stesso giorno o sovrapposizione di
+                palestra nello stesso orario rilevata nel calendario.
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {righeRiepilogoAudit.map((gara) => {
+                  const elencoSegnalazioni =
+                    esitoControllo.dettaglioPerPartita.get(gara.id) ?? [];
+                  return (
+                    <div
+                      key={gara.id}
+                      className="rounded border border-amber-300 bg-amber-50/90 p-2.5 text-xs text-amber-950"
                     >
-                      {currentTeamSessions.map(s => (
-                        <option key={s.id} value={s.id}>
-                          {new Date(s.date).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} - Ore {s.time} {s.notes ? `(${s.notes})` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p className="text-sm text-slate-500 italic">Nessuna sessione creata per questa squadra. Creane una nuova!</p>
-                  )}
-                </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold">
+                          {gara.numero ? `[N° ${gara.numero}] ` : ''}
+                          {gara.evento ? `[${gara.evento}] ` : ''}
+                          {gara.giorno ? `${gara.giorno} ` : ''}
+                          {gara.data} · {formattaOrario(gara.orario)} — {gara.squadra}
+                          {gara.avversario ? ` vs ${gara.avversario}` : ''} ({gara.palestra})
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => avviaModificaPartita(gara)}
+                          className="rounded border border-amber-400 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                        >
+                          Modifica gara
+                        </button>
+                      </div>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-amber-900">
+                        {elencoSegnalazioni.map((seg, idx) => (
+                          <li key={`${gara.id}-${idx}`}>
+                            <strong>{seg.titolo}:</strong> {seg.dettaglio}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
-                {currentSession && (
-                  <div className="flex items-center gap-2 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 dark:border-slate-700">
-                    <button onClick={() => handleBulkAttendance('present')} className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-all">
-                      <CheckCheck className="w-4 h-4" /> Tutti Presenti
-                    </button>
-                    <button onClick={() => handleBulkAttendance('absent')} className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-all">
-                      <UserX className="w-4 h-4" /> Tutti Assenti
-                    </button>
+        {/* Form Nuova / Modifica Partita */}
+        <section className="mb-5 rounded border border-slate-300 bg-white p-5 shadow-xs">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-800">
+              {idInModifica ? '+ Modifica Partita' : '+ Nuova Partita'}
+            </h2>
+            {idInModifica && (
+              <button
+                type="button"
+                onClick={reimpostaForm}
+                className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Annulla modifica
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={preparaPopupValidazione}
+            className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end"
+          >
+            {/* Campo Numero gara */}
+            <div className="md:col-span-1">
+              <label
+                htmlFor="inputNumeroPartita"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                N°
+              </label>
+              <input
+                id="inputNumeroPartita"
+                type="text"
+                placeholder="101"
+                value={numeroPartita}
+                onChange={(evento) => setNumeroPartita(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            {/* Menu a tendina Evento collegato alla tabella evento */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="selectEvento"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Evento
+              </label>
+              <select
+                id="selectEvento"
+                value={eventoSelezionato}
+                onChange={(evento) => setEventoSelezionato(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Seleziona evento</option>
+                {listaEventi.map((eventoItem) => (
+                  <option key={eventoItem} value={eventoItem}>
+                    {eventoItem}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Menu a tendina Squadra collegato alla tabella teams */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="selectSquadra"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Squadra *
+              </label>
+              <select
+                id="selectSquadra"
+                required
+                value={teamIdSelezionato}
+                onChange={(evento) => setTeamIdSelezionato(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Seleziona squadra</option>
+                {listaSquadre.map((squadraItem) => (
+                  <option key={squadraItem.id} value={squadraItem.id}>
+                    {squadraItem.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Menu a tendina Avversario collegato alla tabella avversari */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="selectAvversario"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Avversario
+              </label>
+              <select
+                id="selectAvversario"
+                value={avversarioSelezionato}
+                onChange={(evento) => setAvversarioSelezionato(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Seleziona avversario</option>
+                {listaAvversari.map((avversarioItem) => (
+                  <option key={avversarioItem} value={avversarioItem}>
+                    {avversarioItem}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Campo Data in formato gg/mm/aaaa */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="inputData"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Data (gg/mm/aaaa) *
+              </label>
+              <input
+                id="inputData"
+                type="text"
+                inputMode="numeric"
+                maxLength={10}
+                required
+                placeholder="gg/mm/aaaa"
+                value={dataPartita}
+                onChange={(evento) => gestisciCambioDataPartita(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            {/* Campo Giorno calcolato automaticamente dalla data */}
+            <div className="md:col-span-1">
+              <label
+                htmlFor="inputGiorno"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Giorno
+              </label>
+              <input
+                id="inputGiorno"
+                type="text"
+                readOnly
+                placeholder="—"
+                value={giornoPartita}
+                className="w-full rounded border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-medium capitalize text-slate-700 focus:outline-none"
+              />
+            </div>
+
+            {/* Campo Orario in formato hh:mm */}
+            <div className="md:col-span-1">
+              <label
+                htmlFor="inputOrario"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Ora (hh:mm) *
+              </label>
+              <input
+                id="inputOrario"
+                type="text"
+                inputMode="numeric"
+                maxLength={5}
+                required
+                placeholder="hh:mm"
+                value={orarioPartita}
+                onChange={(evento) => gestisciCambioOrarioPartita(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="md:col-span-1">
+              <label
+                htmlFor="selectCasaTrasferta"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Campo *
+              </label>
+              <select
+                id="selectCasaTrasferta"
+                value={casaTrasferta}
+                onChange={(evento) =>
+                  setCasaTrasferta(normalizzaCampoGara(evento.target.value))
+                }
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="N/A">N/A</option>
+                <option value="Casa">Casa</option>
+                <option value="Trasferta">Trasferta</option>
+              </select>
+            </div>
+
+            {/* Menu a tendina Palestra collegato alla tabella palestre */}
+            <div className="md:col-span-4">
+              <label
+                htmlFor="selectPalestra"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Palestra *
+              </label>
+              <select
+                id="selectPalestra"
+                required
+                value={palestraIdSelezionata}
+                onChange={(evento) => setPalestraIdSelezionata(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Seleziona palestra</option>
+                {listaPalestre.map((palestraItem) => (
+                  <option key={palestraItem.id} value={palestraItem.id}>
+                    {palestraItem.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Dati portati dietro automaticamente dalla palestra selezionata */}
+            <div className="md:col-span-8">
+              <div className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
+                {palestraCorrente ? (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>
+                      <strong>Indirizzo:</strong> {palestraCorrente.indirizzo || '—'}
+                    </span>
+                    <span>
+                      <strong>Comune:</strong> {palestraCorrente.comune || '—'}
+                    </span>
+                    <span>
+                      <strong>Provincia:</strong> {palestraCorrente.provincia || '—'}
+                    </span>
                   </div>
+                ) : (
+                  <span className="text-slate-500">
+                    Seleziona una palestra per visualizzare indirizzo, comune e provincia.
+                  </span>
                 )}
               </div>
             </div>
 
-            {currentSession ? (
-              <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-                <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row gap-3 justify-between items-center bg-slate-50/50 dark:bg-slate-800/50">
-                  <h3 className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    Appello Rosa: {currentTeam?.name} <span className="text-xs bg-slate-200 dark:bg-slate-700 px-2 py-0.5 rounded-full text-slate-700 dark:text-slate-300">{currentTeamPlayers.length}</span>
-                  </h3>
-                  <div className="relative w-full sm:w-64">
-                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      placeholder="Cerca giocatore..."
-                      value={searchplayer}
-                      onChange={(e) => setSearchplayer(e.target.value)}
-                      className="w-full bg-white dark:bg-slate-900 text-xs rounded-xl pl-9 pr-3 py-2 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="divide-y divide-slate-100 dark:divide-slate-700">
-                  {filteredPlayers.length > 0 ? (
-                    filteredPlayers.map(player => {
-                      const att = currentSession.attendance[player.id] || { status: 'present', note: '' };
-                      return (
-                        <div key={player.id} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/80 transition-colors">
-                          <div className="flex items-center gap-3.5 min-w-[220px]">
-                            <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold flex items-center justify-center text-sm shadow-inner shrink-0">
-                              #{player.number || '-'}
-                            </div>
-                            <div>
-                              <h4 className="font-semibold text-slate-900 dark:text-white leading-tight">
-                                {player.first_name} {player.last_name}
-                              </h4>
-                              <span className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                                <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-bold ${getRole(player.role).badge}`}>
-                                  {getRole(player.role).code}
-                                </span>
-                                {getRole(player.role).label}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                            <button onClick={() => handleAttendanceChange(player.id, 'present')} className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${att.status === 'present' ? 'bg-emerald-600 text-white shadow-md' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Presente
-                            </button>
-                            <button onClick={() => handleAttendanceChange(player.id, 'absent')} className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${att.status === 'absent' ? 'bg-rose-600 text-white shadow-md' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>
-                              <XCircle className="w-3.5 h-3.5" /> Assente
-                            </button>
-                            <button onClick={() => handleAttendanceChange(player.id, 'late')} className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${att.status === 'late' ? 'bg-amber-500 text-white shadow-md' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>
-                              <Clock className="w-3.5 h-3.5" /> Ritardo
-                            </button>
-                            <button onClick={() => handleAttendanceChange(player.id, 'injured')} className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${att.status === 'injured' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>
-                              <AlertCircle className="w-3.5 h-3.5" /> Infortunio
-                            </button>
-                          </div>
-
-                          <div className="w-full lg:w-64">
-                            <input
-                              type="text"
-                              placeholder="Aggiungi nota..."
-                              value={att.note || ''}
-                              onChange={(e) => handleNoteChange(player.id, e.target.value)}
-                              className="w-full text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="p-8 text-center text-slate-500">Nessun giocatore in questa rosa. Aggiungine uno dalla tab "Rosa"!</div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-12 bg-white dark:bg-slate-800 rounded-2xl border border-dashed border-slate-300">
-                <Calendar className="w-12 h-12 mx-auto text-slate-400 mb-3" />
-                <h3 className="text-lg font-medium text-slate-900 dark:text-white">Nessuna sessione di allenamento</h3>
-                <p className="text-sm text-slate-500 mb-4">Crea il tuo primo allenamento per questa squadra.</p>
-                <button onClick={() => { setEditingsession(null); setSessionform({ date: new Date().toISOString().split('T')[0], time: '18:30', notes: '' }); setShowsessionmodal(true); }} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-emerald-700 transition-all">
-                  Crea Allenamento Ora
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activetab === 'players' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Rosa Giocatori: {currentTeam?.name}</h2>
-                <p className="text-xs text-slate-500">Gestisci i membri della squadra sul database.</p>
-              </div>
-              <button onClick={() => { setEditingplayer(null); setPlayerform({ firstname: '', lastname: '', role: DEFAULT_ROLE, number: '' }); setShowplayermodal(true); }} className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md transition-all">
-                <Plus className="w-4 h-4" /> Aggiungi Giocatore
+            <div className="md:col-span-12">
+              <button
+                type="submit"
+                disabled={salvataggioInCorso}
+                className="w-full rounded border border-blue-700 bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 sm:w-auto"
+              >
+                {salvataggioInCorso
+                  ? 'Salvataggio...'
+                  : idInModifica
+                  ? 'Verifica e Aggiorna'
+                  : 'Verifica e Salva'}
               </button>
             </div>
+          </form>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input type="text" placeholder="Cerca per nome o numero..." value={searchplayer} onChange={(e) => setSearchplayer(e.target.value)} className="w-full bg-white dark:bg-slate-800 text-sm rounded-xl pl-10 pr-4 py-2.5 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-              </div>
-              <select value={rolefilter} onChange={(e) => setRolefilter(e.target.value)} className="w-full bg-white dark:bg-slate-800 text-sm rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                <option value="all">Tutti i ruoli</option>
-                {ROLES.map(r => <option key={r.code} value={r.code}>{r.label}</option>)}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredPlayers.map(player => {
-                const roleObj = getRole(player.role);
-                return (
-                  <div key={player.id} className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold flex items-center justify-center text-base shadow-inner shrink-0">
-                        #{player.number || '-'}
-                      </div>
-                      <div>
-                        <h4 className="font-semibold text-slate-900 dark:text-white">{player.first_name} {player.last_name}</h4>
-                        <span className={`mt-1 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${roleObj.badge}`}>
-                          {roleObj.label}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button onClick={() => handleEditPlayer(player)} className="p-2 text-slate-400 hover:text-emerald-600 transition-colors"><Edit2 className="w-4 h-4" /></button>
-                      <button onClick={() => handleDeletePlayer(player.id)} className="p-2 text-slate-400 hover:text-rose-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {activetab === 'history' && (
-          <div className="space-y-6">
-            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Storico Allenamenti: {currentTeam?.name} ({currentTeamSessions.length})</h2>
-              <p className="text-xs text-slate-500">Elenco di tutte le sessioni registrate per questa squadra.</p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {currentTeamSessions.length > 0 ? (
-                currentTeamSessions.map(s => (
-                  <div key={s.id} className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
-                    <div>
-                      <div className="flex justify-between items-start mb-3">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 px-3 py-1 rounded-full">
-                          <Calendar className="w-3.5 h-3.5" /> {new Date(s.date).toLocaleDateString('it-IT')}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button 
-                            onClick={() => {
-                              setEditingsession(s);
-                              setSessionform({ date: s.date, time: s.time, notes: s.notes || '' });
-                              setShowsessionmodal(true);
-                            }} 
-                            className="p-1 text-slate-400 hover:text-emerald-600 transition-colors"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                          <button onClick={() => handleDeleteSession(s.id)} className="p-1 text-slate-400 hover:text-rose-600 transition-colors">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Orario: {s.time}</p>
-                      {s.notes && <p className="text-xs text-slate-500 mt-2 bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700">{s.notes}</p>}
-                    </div>
-                    <button onClick={() => { setSelectedsessionid(s.id); setActivetab('register'); }} className="mt-4 w-full flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-700 hover:bg-emerald-600 hover:text-white text-slate-700 dark:text-slate-200 py-2 rounded-xl text-xs font-semibold transition-all">
-                      Visualizza Registro <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))
-              ) : (
-                <div className="col-span-full py-12 text-center text-slate-500 bg-white dark:bg-slate-800 rounded-2xl border border-dashed border-slate-300">
-                  <Calendar className="w-12 h-12 mx-auto text-slate-400 mb-3" />
-                  <p className="text-sm">Nessun allenamento registrato per {currentTeam?.name}.</p>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {activetab === 'stats' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm print:hidden">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Statistiche Squadra: {currentTeam?.name}</h2>
-                <p className="text-xs text-slate-500">Riepilogo dedicato alla rosa selezionata. (I giocatori sotto il 75% hanno lo sfondo rosso chiaro)</p>
+          {/* Aggiunta rapida nuova squadra, nuovo evento, nuovo avversario */}
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-200 pt-3.5 md:grid-cols-3">
+            <form
+              onSubmit={gestisciAggiuntaSquadra}
+              className="flex min-w-0 items-end gap-2"
+            >
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="inputNuovaSquadra"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Nuova squadra
+                </label>
+                <input
+                  id="inputNuovaSquadra"
+                  type="text"
+                  placeholder="es. Under 16 F"
+                  value={nuovaSquadraNome}
+                  onChange={(evento) => setNuovaSquadraNome(evento.target.value)}
+                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
               </div>
               <button
-                onClick={handlePrintStats}
-                className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all print:hidden shadow-sm active:scale-95"
+                type="submit"
+                disabled={aggiuntaSquadraInCorso}
+                className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
               >
-                <Printer className="w-4 h-4" /> Stampa Tabella
+                {aggiuntaSquadraInCorso ? 'Aggiunta...' : 'Aggiungi squadra*'}
               </button>
-            </div>
+            </form>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print:hidden">
-              <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-100 dark:bg-emerald-950 text-emerald-600 flex items-center justify-center font-bold text-xl"><TrendingUp className="w-6 h-6" /></div>
-                <div>
-                  <p className="text-xs text-slate-500 font-medium uppercase">Media Presenze ({currentTeam?.name})</p>
-                  <h3 className="text-2xl font-bold text-slate-900 dark:text-white">{globalStats.avgAttendance}%</h3>
-                </div>
+            <form
+              onSubmit={gestisciAggiuntaEvento}
+              className="flex min-w-0 items-end gap-2"
+            >
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="inputNuovoEvento"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Nuovo evento
+                </label>
+                <input
+                  id="inputNuovoEvento"
+                  type="text"
+                  placeholder="es. 1DM / U16F"
+                  value={nuovoEventoValore}
+                  onChange={(evento) => setNuovoEventoValore(evento.target.value)}
+                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
               </div>
-              <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-blue-100 dark:bg-blue-950 text-blue-600 flex items-center justify-center font-bold text-xl"><Calendar className="w-6 h-6" /></div>
-                <div>
-                  <p className="text-xs text-slate-500 font-medium uppercase">Allenamenti Totali</p>
-                  <h3 className="text-2xl font-bold text-slate-900 dark:text-white">{globalStats.totalSessions}</h3>
-                </div>
-              </div>
-            </div>
+              <button
+                type="submit"
+                disabled={aggiuntaEventoInCorso}
+                className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+              >
+                {aggiuntaEventoInCorso ? 'Aggiunta...' : '+ Evento'}
+              </button>
+            </form>
 
-            {/* Tabella Statistiche Ottimizzata per Mobile con evidenziazione sotto il 75% */}
-            <div className="print-section bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm print:border-none print:shadow-none print:rounded-none">
-              <div className="p-5 border-b border-slate-200 dark:border-slate-700 print:py-1.5 print:px-0">
-                <h3 className="font-bold text-slate-900 dark:text-white text-sm print:text-black">Riepilogo Presenze - {currentTeam?.name}</h3>
-                <p className="text-[10px] text-slate-500 hidden print:block">Allenamenti totali: {globalStats.totalSessions} | Media squadra: {globalStats.avgAttendance}%</p>
+            <form
+              onSubmit={gestisciAggiuntaAvversario}
+              className="flex min-w-0 items-end gap-2"
+            >
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="inputNuovoAvversario"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Nuovo avversario
+                </label>
+                <input
+                  id="inputNuovoAvversario"
+                  type="text"
+                  placeholder="es. Volley Milano"
+                  value={nuovoAvversarioValore}
+                  onChange={(evento) => setNuovoAvversarioValore(evento.target.value)}
+                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs print:text-[10px] print:text-black">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 border-b border-slate-200 dark:border-slate-700 print:bg-slate-100 print:border-black">
-                      <th className="p-3 sm:p-4 font-semibold">Giocatore</th>
-                      <th className="p-2 sm:p-4 font-semibold text-center">Pres.</th>
-                      <th className="p-2 sm:p-4 font-semibold text-center">Ass.</th>
-                      <th className="p-2 sm:p-4 font-semibold text-center">Inf.</th>
-                      <th className="p-2 sm:p-4 font-semibold text-center">Rit.</th>
-                      <th className="p-3 sm:p-4 font-semibold text-center bg-emerald-50/50 dark:bg-emerald-950/30">%</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700 print:divide-slate-300">
-                    {playerStats.map(stat => {
-                      const isLowAttendance = stat.rate < 75;
-                      return (
-                        <tr 
-                          key={stat.id} 
-                          className={`transition-colors ${
-                            isLowAttendance 
-                              ? 'bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100/70 dark:hover:bg-rose-900/40' 
-                              : 'hover:bg-slate-50/50 print:hover:bg-none'
-                          }`}
-                        >
-                          <td className="p-3 sm:p-4 font-semibold text-slate-900 dark:text-white print:text-black">
-                            <button 
-                              onClick={() => setSelectedplayerdetail(stat)}
-                              className="hover:text-emerald-600 dark:hover:text-emerald-400 underline decoration-dotted underline-offset-4 text-left transition-colors cursor-pointer block"
-                              title="Clicca per vedere dettagli assenze/infortuni"
-                            >
-                              <span className="text-[10px] text-slate-400 mr-1">#{stat.number || '-'}</span>
-                              {stat.first_name} {stat.last_name}
-                            </button>
-                          </td>
-                          <td className="p-2 sm:p-4 text-center font-medium text-emerald-600">{stat.present}</td>
-                          <td className="p-2 sm:p-4 text-center font-medium text-rose-600">{stat.absent}</td>
-                          <td className="p-2 sm:p-4 text-center font-medium text-indigo-600">{stat.injured}</td>
-                          <td className="p-2 sm:p-4 text-center font-medium text-amber-600">{stat.late}</td>
-                          <td className={`p-3 sm:p-4 text-center font-extrabold text-sm ${
-                            isLowAttendance 
-                              ? 'text-rose-700 dark:text-rose-300 bg-rose-100/60 dark:bg-rose-900/40' 
-                              : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50/30 dark:bg-emerald-950/20'
-                          }`}>
-                            {stat.rate}%
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              <button
+                type="submit"
+                disabled={aggiuntaAvversarioInCorso}
+                className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+              >
+                {aggiuntaAvversarioInCorso ? 'Aggiunta...' : '+ Avversario'}
+              </button>
+            </form>
           </div>
-        )}
-      </main>
 
-      {/* Modale Dettaglio Assenze / Infortuni Giocatore */}
-      {selectedplayerdetail && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 max-h-[85vh] flex flex-col">
-            <div className="flex justify-between items-center mb-4 pb-3 border-b border-slate-100 dark:border-slate-700">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                  {selectedplayerdetail.first_name} {selectedplayerdetail.last_name}
-                </h3>
-                <p className="text-xs text-slate-500">Storico Assenze e Infortuni</p>
-              </div>
-              <button 
-                onClick={() => setSelectedplayerdetail(null)}
-                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 transition-colors"
+          {/* Inserimento nuova palestra su 4 campi: nome, indirizzo, comune, provincia */}
+          <form
+            onSubmit={gestisciAggiuntaPalestra}
+            className="mt-3.5 grid grid-cols-1 gap-3 border-t border-slate-200 pt-3.5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
+          >
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="inputNuovaPalestra"
+                className="mb-1 block text-xs font-medium text-slate-600"
               >
-                <X className="w-5 h-5" />
-              </button>
+                Nome palestra *
+              </label>
+              <input
+                id="inputNuovaPalestra"
+                type="text"
+                placeholder="es. PalaBollate"
+                value={nuovaPalestraNome}
+                onChange={(evento) => setNuovaPalestraNome(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
             </div>
 
-            <div className="overflow-y-auto flex-1 divide-y divide-slate-100 dark:divide-slate-700 pr-1">
-              {playerAbsencesDetails.length > 0 ? (
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 border-b border-slate-200 dark:border-slate-700">
-                      <th className="p-3 font-semibold">Data Allenamento</th>
-                      <th className="p-3 font-semibold text-center">Stato</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                    {playerAbsencesDetails.map((item, index) => (
-                      <tr key={index} className="hover:bg-slate-50/50">
-                        <td className="p-3 font-medium text-slate-900 dark:text-white">
-                          {new Date(item.date).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+            <div className="lg:col-span-4">
+              <label
+                htmlFor="inputNuovaPalestraIndirizzo"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Indirizzo
+              </label>
+              <input
+                id="inputNuovaPalestraIndirizzo"
+                type="text"
+                placeholder="es. Via Repubblica 12"
+                value={nuovaPalestraIndirizzo}
+                onChange={(evento) => setNuovaPalestraIndirizzo(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="inputNuovaPalestraComune"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Comune
+              </label>
+              <input
+                id="inputNuovaPalestraComune"
+                type="text"
+                placeholder="es. Bollate"
+                value={nuovaPalestraComune}
+                onChange={(evento) => setNuovaPalestraComune(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-1">
+              <label
+                htmlFor="inputNuovaPalestraProvincia"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Prov.
+              </label>
+              <input
+                id="inputNuovaPalestraProvincia"
+                type="text"
+                maxLength={2}
+                placeholder="MI"
+                value={nuovaPalestraProvincia}
+                onChange={(evento) => setNuovaPalestraProvincia(evento.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <button
+                type="submit"
+                disabled={aggiuntaPalestraInCorso}
+                className="w-full shrink-0 whitespace-nowrap rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-60"
+              >
+                {aggiuntaPalestraInCorso ? 'Aggiunta...' : '+ Palestra'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Barra Filtri */}
+        <section className="mb-5 flex flex-wrap items-center gap-2.5 rounded border border-slate-300 bg-white px-4 py-3 shadow-xs">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+            Filtra vista:
+          </span>
+
+          <input
+            type="month"
+            aria-label="Filtra per mese"
+            value={filtroMese}
+            onChange={(evento) => setFiltroMese(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          />
+
+          <select
+            aria-label="Filtra per giorno"
+            value={filtroGiorno}
+            onChange={(evento) => setFiltroGiorno(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti i giorni</option>
+            <option value="lunedi">lunedi</option>
+            <option value="martedi">martedi</option>
+            <option value="mercoledi">mercoledi</option>
+            <option value="giovedi">giovedi</option>
+            <option value="venerdi">venerdi</option>
+            <option value="sabato">sabato</option>
+            <option value="domenica">domenica</option>
+          </select>
+
+          <select
+            aria-label="Filtra per evento"
+            value={filtroEvento}
+            onChange={(evento) => setFiltroEvento(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti gli eventi</option>
+            {opzioniEventiFiltro.map((eventoItem) => (
+              <option key={eventoItem} value={eventoItem}>
+                {eventoItem}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtra per avversario"
+            value={filtroAvversario}
+            onChange={(evento) => setFiltroAvversario(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti gli avversari</option>
+            {opzioniAvversariFiltro.map((avversarioItem) => (
+              <option key={avversarioItem} value={avversarioItem}>
+                {avversarioItem}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtra per palestra"
+            value={filtroPalestra}
+            onChange={(evento) => setFiltroPalestra(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutte">Tutte le palestre</option>
+            {opzioniPalestreFiltro.map((palestraItem) => (
+              <option key={palestraItem} value={palestraItem}>
+                {palestraItem}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtra per squadra"
+            value={filtroSquadra}
+            onChange={(evento) => setFiltroSquadra(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutte">Tutte le squadre</option>
+            {listaSquadre.map((squadraItem) => (
+              <option key={squadraItem.id} value={squadraItem.id}>
+                {squadraItem.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtra per campo"
+            value={filtroCampo}
+            onChange={(evento) => setFiltroCampo(evento.target.value)}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="tutti">Tutti i campi (Casa/Trasferta/N/A)</option>
+            <option value="N/A">N/A</option>
+            <option value="Casa">Casa</option>
+            <option value="Trasferta">Trasferta</option>
+          </select>
+
+          {(filtroMese ||
+            filtroGiorno !== 'tutti' ||
+            filtroEvento !== 'tutti' ||
+            filtroAvversario !== 'tutti' ||
+            filtroPalestra !== 'tutte' ||
+            filtroSquadra !== 'tutte' ||
+            filtroCampo !== 'tutti' ||
+            mostraSoloConflitti) && (
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroMese('');
+                setFiltroGiorno('tutti');
+                setFiltroEvento('tutti');
+                setFiltroAvversario('tutti');
+                setFiltroPalestra('tutte');
+                setFiltroSquadra('tutte');
+                setFiltroCampo('tutti');
+                setMostraSoloConflitti(false);
+              }}
+              className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Azzera filtri
+            </button>
+          )}
+        </section>
+
+        {/* Tabella stile Foglio Excel */}
+        <section className="overflow-hidden rounded border border-slate-400 bg-white shadow-xs">
+          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-200/80 px-3 py-1.5 text-[11px] font-medium text-slate-700">
+            <span>Foglio 1 · Partite ({partiteFiltrate.length} righe)</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse border border-slate-300 text-left text-xs">
+              <thead>
+                <tr className="bg-slate-100 text-[11px] font-semibold text-slate-700">
+                  <th className="w-8 border border-slate-300 bg-slate-200/70 px-1 py-1 text-center font-mono">
+                    #
+                  </th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">N°</th>
+                  <th className="border border-slate-300 px-2 py-1">Evento</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Data</th>
+                  <th className="border border-slate-300 px-2 py-1">Giorno</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Ora</th>
+                  <th className="border border-slate-300 px-2 py-1">Squadra</th>
+                  <th className="border border-slate-300 px-2 py-1">Avversario</th>
+                  <th className="border border-slate-300 px-2 py-1 text-center">Campo</th>
+                  <th className="border border-slate-300 px-2 py-1">Palestra</th>
+                  <th className="sticky right-0 z-10 border border-slate-300 bg-slate-100 px-2 py-1 text-center">
+                    Azioni
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {caricamento ? (
+                  <tr>
+                    <td
+                      colSpan={11}
+                      className="border border-slate-300 px-4 py-8 text-center text-slate-500"
+                    >
+                      Caricamento partite in corso...
+                    </td>
+                  </tr>
+                ) : partiteFiltrate.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={11}
+                      className="border border-slate-300 px-4 py-8 text-center text-slate-500"
+                    >
+                      Nessuna partita trovata per i filtri selezionati.
+                    </td>
+                  </tr>
+                ) : (
+                  partiteFiltrate.map((partita, indiceRiga) => {
+                    const conflittiRiga =
+                      esitoControllo?.dettaglioPerPartita.get(partita.id) ?? [];
+                    const haEvidenzaAudit = conflittiRiga.length > 0;
+                    const sfondoRiga = haEvidenzaAudit
+                      ? 'bg-amber-100'
+                      : indiceRiga % 2 === 1
+                      ? 'bg-slate-50'
+                      : 'bg-white';
+
+                    return (
+                      <tr
+                        key={partita.id}
+                        className={`align-middle ${sfondoRiga} hover:bg-sky-50/60`}
+                      >
+                        <td className="border border-slate-300 bg-slate-100/80 px-1 py-1.5 text-center font-mono text-[11px] font-semibold text-slate-500">
+                          {indiceRiga + 1}
                         </td>
-                        <td className="p-3 text-center">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold capitalize ${
-                            item.status === 'assente' 
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' 
-                              : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'
-                          }`}>
-                            {item.status}
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono font-bold text-slate-900">
+                          {partita.numero || ''}
+                        </td>
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-slate-800">
+                          {partita.evento || ''}
+                        </td>
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono text-slate-900">
+                          {normalizzaDataGgMmAaaa(partita.data)}
+                        </td>
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 capitalize text-slate-800">
+                          {partita.giorno}
+                        </td>
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums text-slate-900">
+                          {formattaOrario(partita.orario)}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-1.5 font-semibold text-slate-900">
+                          <div>{partita.squadra}</div>
+                          {haEvidenzaAudit && (
+                            <div className="mt-1 space-y-0.5">
+                              {conflittiRiga.map((segItem, idx) => (
+                                <p
+                                  key={`${partita.id}-${idx}`}
+                                  className="text-[11px] font-normal text-amber-950"
+                                >
+                                  <strong>{segItem.titolo}:</strong> {segItem.dettaglio}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-1.5 text-slate-800">
+                          {partita.avversario}
+                        </td>
+                        <td className="whitespace-nowrap border border-slate-300 px-2 py-1.5 text-center">
+                          <span
+                            className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${badgeCampoClasse(
+                              partita.casa
+                            )}`}
+                          >
+                            {partita.casa}
                           </span>
-                          {item.note && <span className="block text-[10px] text-slate-400 mt-0.5">Nota: {item.note}</span>}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-1.5 font-medium text-slate-900">
+                          {partita.palestra}
+                        </td>
+                        <td
+                          className={`sticky right-0 z-10 whitespace-nowrap border border-slate-300 px-1.5 py-1 text-center ${sfondoRiga}`}
+                        >
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => apriPopupIndirizzoPalestra(partita)}
+                              className="rounded border border-sky-400 bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                            >
+                              Indirizzo
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => avviaModificaPartita(partita)}
+                              className="rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                            >
+                              Modifica
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void gestisciEliminazionePartita(partita.id)}
+                              className="rounded border border-red-300 bg-white px-1.5 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-50"
+                            >
+                              Elimina
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <div className="py-12 text-center text-slate-500 text-sm">
-                  Nessuna assenza o infortunio registrato per questo giocatore. 🎉
-                </div>
-              )}
-            </div>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
 
-            <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-700 flex justify-end">
-              <button 
-                onClick={() => setSelectedplayerdetail(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition-all"
+      {/* Popup indirizzo palestra */}
+      {popupPalestra && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titoloPopupPalestra"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-md rounded border border-slate-300 bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-3 border-b border-slate-200 pb-2.5">
+              <div>
+                <h3
+                  id="titoloPopupPalestra"
+                  className="text-base font-bold text-slate-900"
+                >
+                  {popupPalestra.nomePalestra}
+                </h3>
+                <p className="text-xs text-slate-500">Dettaglio indirizzo palestra</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPopupPalestra(null)}
+                className="rounded border border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
               >
                 Chiudi
               </button>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* Modale Creazione Nuova Squadra */}
-      {showteammodal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Crea Nuova Squadra / Rosa</h3>
-            <form onSubmit={handleCreateTeam} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Nome Squadra / Categoria</label>
-                <input type="text" placeholder="Es. Under 18 / Serie D..." value={teamform.name} onChange={(e) => setTeamform({ name: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
-              </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button type="button" onClick={() => setShowteammodal(false)} className="px-4 py-2 rounded-xl text-sm font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">Annulla</button>
-                <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md">Crea</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showsessionmodal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">
-              {editingsession ? 'Modifica Allenamento' : `Nuovo Allenamento (${currentTeam?.name})`}
-            </h3>
-            <form onSubmit={editingsession ? handleUpdateSession : handleCreateSession} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Data</label>
-                <input type="date" value={sessionform.date} onChange={(e) => setSessionform({ ...sessionform, date: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Orario</label>
-                <input type="text" value={sessionform.time} onChange={(e) => setSessionform({ ...sessionform, time: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Note (opzionale)</label>
-                <input type="text" placeholder="Es. Rifinitura / Palestra..." value={sessionform.notes} onChange={(e) => setSessionform({ ...sessionform, notes: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-              </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button type="button" onClick={() => { setEditingsession(null); setShowsessionmodal(false); }} className="px-4 py-2 rounded-xl text-sm font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">Annulla</button>
-                <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md">
-                  {editingsession ? 'Salva Modifiche' : 'Crea'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showplayermodal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">{editingplayer ? 'Modifica Giocatore' : `Nuovo Giocatore (${currentTeam?.name})`}</h3>
-            <form onSubmit={handleSavePlayer} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Nome</label>
-                <input type="text" value={playerform.firstname} onChange={(e) => setPlayerform({ ...playerform, firstname: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Cognome</label>
-                <input type="text" value={playerform.lastname} onChange={(e) => setPlayerform({ ...playerform, lastname: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
+            {popupPalestra.dettaglio ? (
+              <div className="space-y-2 text-xs text-slate-800">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Ruolo</label>
-                  <select value={playerform.role} onChange={(e) => setPlayerform({ ...playerform, role: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                    {ROLES.map(r => <option key={r.code} value={r.code}>{r.label}</option>)}
-                  </select>
+                  <span className="font-semibold text-slate-600">Indirizzo: </span>
+                  <span>{popupPalestra.dettaglio.indirizzo || '—'}</span>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Numero Maglia</label>
-                  <input type="text" value={playerform.number} onChange={(e) => setPlayerform({ ...playerform, number: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-900 text-sm rounded-xl px-4 py-2.5 border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <span className="font-semibold text-slate-600">Comune: </span>
+                  <span>{popupPalestra.dettaglio.comune || '—'}</span>
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-600">Provincia: </span>
+                  <span>{popupPalestra.dettaglio.provincia || '—'}</span>
                 </div>
               </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button type="button" onClick={() => setShowplayermodal(false)} className="px-4 py-2 rounded-xl text-sm font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">Annulla</button>
-                <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md">Salva</button>
-              </div>
-            </form>
+            ) : (
+              <p className="text-xs text-slate-600">
+                Nessun dettaglio di indirizzo trovato per questa palestra.
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setPopupPalestra(null)}
+                className="rounded border border-blue-700 bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Regole CSS per forzare la stampa in una singola pagina A4 verticale */}
-      <style dangerouslySetInnerHTML={{ __html: `
-        @media print {
-          @page {
-            size: portrait;
-            margin: 5mm;
-          }
-          body, html {
-            width: 100%;
-            height: 100%;
-            font-size: 10px;
-            background: white !important;
-            color: black !important;
-          }
-          body * {
-            visibility: hidden;
-          }
-          .print-section, .print-section * {
-            visibility: visible;
-          }
-          .print-section {
-            position: absolute;
-            left: 0;
-            top: 0;
-            width: 100%;
-            max-height: 100vh;
-            overflow: hidden;
-            page-break-inside: avoid;
-          }
-          table {
-            font-size: 10px !important;
-          }
-          th, td {
-            padding: 4px 6px !important;
-          }
-        }
-      `}} />
+      {/* Popup di verifica pre-validazione */}
+      {bozzaValidazione && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titoloPopupValidazione"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded border border-slate-300 bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
+              <div>
+                <h3
+                  id="titoloPopupValidazione"
+                  className="text-base font-bold text-slate-900"
+                >
+                  Verifica giornata del{' '}
+                  {bozzaValidazione.payload.giorno
+                    ? `${bozzaValidazione.payload.giorno} `
+                    : ''}
+                  {bozzaValidazione.payload.data}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Gara in {idInModifica ? 'modifica' : 'creazione'}:{' '}
+                  {bozzaValidazione.payload.numero && (
+                    <span className="mr-1.5 inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-bold text-blue-900">
+                      #{bozzaValidazione.payload.numero}
+                    </span>
+                  )}
+                  {bozzaValidazione.payload.evento && (
+                    <span className="mr-1.5 inline-flex items-center rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-900">
+                      {bozzaValidazione.payload.evento}
+                    </span>
+                  )}
+                  <strong>{bozzaValidazione.payload.squadra}</strong>
+                  {bozzaValidazione.payload.avversario
+                    ? ` vs ${bozzaValidazione.payload.avversario}`
+                    : ''}{' '}
+                  · <strong>{bozzaValidazione.payload.orario}</strong> ·{' '}
+                  <strong>{bozzaValidazione.payload.palestra}</strong> (
+                  {bozzaValidazione.payload.casa})
+                </p>
+                {formattaIndirizzoPalestra(bozzaValidazione.palestraSelezionata) && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Ubicazione palestra:{' '}
+                    {formattaIndirizzoPalestra(bozzaValidazione.palestraSelezionata)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBozzaValidazione(null)}
+                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Chiudi
+              </button>
+            </div>
+
+            {bozzaValidazione.segnalazioni.length > 0 ? (
+              <div className="mb-5 space-y-2 rounded border border-amber-300 bg-amber-50 p-4">
+                <p className="text-xs font-semibold text-amber-950">
+                  Attenzione: rilevate {bozzaValidazione.segnalazioni.length} segnalazioni su
+                  questa gara:
+                </p>
+                {bozzaValidazione.segnalazioni.map((segItem, indice) => (
+                  <div
+                    key={`${segItem.tipo}-${indice}`}
+                    className="rounded border border-amber-200 bg-white/90 px-3 py-2 text-xs text-amber-950"
+                  >
+                    <p className="font-semibold">{segItem.titolo}</p>
+                    <p className="mt-0.5 text-amber-900">{segItem.dettaglio}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mb-5 rounded border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+                Nessuna sovrapposizione di palestra o concomitanza di squadra rilevata in
+                questa giornata.
+              </div>
+            )}
+
+            <div className="mb-6">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Partite già presenti il {bozzaValidazione.payload.data} (
+                {bozzaValidazione.partiteDelGiorno.length})
+              </h4>
+
+              {bozzaValidazione.partiteDelGiorno.length === 0 ? (
+                <p className="rounded border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                  Non ci sono altre partite registrate in questa data.
+                </p>
+              ) : (
+                <div className="overflow-hidden rounded border border-slate-300">
+                  <table className="min-w-full border-collapse text-left text-xs">
+                    <thead className="bg-slate-100 font-semibold text-slate-600">
+                      <tr>
+                        <th className="border border-slate-300 px-3 py-1.5">Numero</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Evento</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Giorno</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Orario</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Squadra</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Avversario</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Palestra</th>
+                        <th className="border border-slate-300 px-3 py-1.5">Campo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white">
+                      {bozzaValidazione.partiteDelGiorno.map((garaGiorno) => {
+                        const evidenziaSquadra = stessaSquadraConfronto(
+                          {
+                            teamId: bozzaValidazione.payload.team_id,
+                            squadra: bozzaValidazione.payload.squadra,
+                          },
+                          garaGiorno
+                        );
+                        const evidenziaPalestraOrario =
+                          stessaPalestraConfronto(
+                            {
+                              palestraId: bozzaValidazione.payload.palestra_id,
+                              palestra: bozzaValidazione.payload.palestra,
+                            },
+                            garaGiorno
+                          ) &&
+                          formattaOrario(garaGiorno.orario) ===
+                            bozzaValidazione.payload.orario;
+
+                        const haEvidenza = evidenziaSquadra || evidenziaPalestraOrario;
+                        const dettaglioGaraPalestra = trovaDettaglioPalestra(
+                          garaGiorno.palestraId,
+                          garaGiorno.palestra
+                        );
+                        const luogoGaraPalestra =
+                          formattaIndirizzoPalestra(dettaglioGaraPalestra);
+
+                        return (
+                          <tr
+                            key={garaGiorno.id}
+                            className={haEvidenza ? 'bg-amber-100/80 font-medium' : ''}
+                          >
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5 font-mono font-bold text-slate-900">
+                              {garaGiorno.numero ? `#${garaGiorno.numero}` : ''}
+                            </td>
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5 text-slate-800">
+                              {garaGiorno.evento || ''}
+                            </td>
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.giorno || ''}
+                            </td>
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5 font-mono">
+                              {formattaOrario(garaGiorno.orario)}
+                            </td>
+                            <td className="border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.squadra}
+                              {evidenziaSquadra && (
+                                <span className="ml-1.5 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                  Stessa squadra
+                                </span>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.avversario || ''}
+                            </td>
+                            <td className="border border-slate-300 px-3 py-1.5">
+                              <div>{garaGiorno.palestra}</div>
+                              {luogoGaraPalestra && (
+                                <div className="text-[11px] text-slate-500">
+                                  {luogoGaraPalestra}
+                                </div>
+                              )}
+                              {evidenziaPalestraOrario && (
+                                <span className="mt-0.5 inline-block rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                  Stessa ora/palestra
+                                </span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap border border-slate-300 px-3 py-1.5">
+                              {garaGiorno.casa}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                disabled={salvataggioInCorso}
+                onClick={() => setBozzaValidazione(null)}
+                className="rounded border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Annulla / Modifica campi
+              </button>
+              <button
+                type="button"
+                disabled={salvataggioInCorso}
+                onClick={() => void confermaESalvaPartita()}
+                className={`rounded px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-60 ${
+                  bozzaValidazione.segnalazioni.length > 0
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
+              >
+                {salvataggioInCorso
+                  ? 'Salvataggio in corso...'
+                  : bozzaValidazione.segnalazioni.length > 0
+                  ? 'Conferma e salva comunque'
+                  : idInModifica
+                  ? 'Conferma aggiornamento'
+                  : 'Conferma e salva partita'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
